@@ -20,6 +20,8 @@ import (
 	persistenceengine "github.com/domainry/domainry-data-exchange/internal/infrastructure/persistence"
 	sharedartifact "github.com/domainry/domainry-foundation/artifact"
 	"github.com/domainry/domainry-foundation/entityid"
+	"github.com/domainry/domainry-foundation/requestcontext"
+	"github.com/domainry/domainry-foundation/telemetry"
 	sharedworkerscope "github.com/domainry/domainry-foundation/workerscope"
 	ormdialect "github.com/domainry/domainry-orm/dialect"
 	"github.com/domainry/domainry-orm/query"
@@ -80,6 +82,15 @@ func fingerprint(parts ...[]byte) string {
 		_, _ = h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+func durableTraceContext(ctx context.Context, jobID string) ([]byte, error) {
+	ctx = requestcontext.WithOwnerExecutionID(ctx, strings.TrimSpace(jobID))
+	encoded, err := json.Marshal(telemetry.CaptureAsyncLink(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("encode Data Exchange durable trace context: %w", err)
+	}
+	return encoded, nil
 }
 
 type sqlExecer interface {
@@ -188,9 +199,13 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 		return dataexchange.Job{}, false, lookupErr
 	}
 	now := time.Now().UTC()
+	traceContext, err := durableTraceContext(ctx, id)
+	if err != nil {
+		return dataexchange.Job{}, false, err
+	}
 	insertJob := query.NewInsertBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "status", "source_sha256", "source_bytes", "source_chunks", "actor_id", "role_key", "created_at", "updated_at").
-		Values(id, r.Scope.WorkspaceID, r.Provider, "import", r.ObjectKey, r.IdempotencyKey, requestHash, payload, "queued", sourceHash, total, chunks, r.Scope.ActorID, r.Scope.RoleKey, now.UnixMilli(), now.UnixMilli())
+		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "source_sha256", "source_bytes", "source_chunks", "actor_id", "role_key", "created_at", "updated_at").
+		Values(id, r.Scope.WorkspaceID, r.Provider, "import", r.ObjectKey, r.IdempotencyKey, requestHash, payload, traceContext, "queued", sourceHash, total, chunks, r.Scope.ActorID, r.Scope.RoleKey, now.UnixMilli(), now.UnixMilli())
 	if _, err = execute(ctx, tx, insertJob); err != nil {
 		_ = tx.Rollback()
 		if existing, ok := s.lookupIdempotent(ctx, r.Scope, r.Provider, "import", r.ObjectKey, r.IdempotencyKey); ok {
@@ -243,6 +258,10 @@ func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) 
 	}
 	hash := fingerprint([]byte(r.Provider), []byte(r.ObjectKey), []byte(strings.TrimSpace(r.ReferenceID)), payload)
 	now := time.Now().UTC()
+	traceContext, traceErr := durableTraceContext(ctx, id)
+	if traceErr != nil {
+		return dataexchange.Job{}, false, traceErr
+	}
 	tx, beginErr := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if beginErr != nil {
 		return dataexchange.Job{}, false, beginErr
@@ -252,8 +271,8 @@ func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) 
 		return dataexchange.Job{}, false, err
 	}
 	insertJob := query.NewInsertBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "status", "artifact_id", "actor_id", "role_key", "reference_id", "created_at", "updated_at").
-		Values(id, r.Scope.WorkspaceID, r.Provider, "export", r.ObjectKey, r.IdempotencyKey, hash, payload, "queued", "", r.Scope.ActorID, r.Scope.RoleKey, strings.TrimSpace(r.ReferenceID), now.UnixMilli(), now.UnixMilli())
+		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "artifact_id", "actor_id", "role_key", "reference_id", "created_at", "updated_at").
+		Values(id, r.Scope.WorkspaceID, r.Provider, "export", r.ObjectKey, r.IdempotencyKey, hash, payload, traceContext, "queued", "", r.Scope.ActorID, r.Scope.RoleKey, strings.TrimSpace(r.ReferenceID), now.UnixMilli(), now.UnixMilli())
 	_, err := execute(ctx, tx, insertJob)
 	if err != nil {
 		_ = tx.Rollback()
@@ -512,12 +531,12 @@ func (s *Store) claimWorkspace(ctx context.Context, workspace, owner string, ttl
 	}
 	claimCandidate := query.And(candidate...)
 	queryValue, args, buildErr := query.NewSelectBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "fencing_token", "artifact_id", "error_code", "created_at", "updated_at", "workspace_id", "actor_id", "role_key", "reference_id", "object_key", "request_payload", "attempt_count").
+		Columns("id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "fencing_token", "artifact_id", "error_code", "created_at", "updated_at", "workspace_id", "actor_id", "role_key", "reference_id", "object_key", "request_payload", "trace_context", "attempt_count").
 		Where(claimCandidate).OrderBy(query.Ascending("created_at")).Limit(1).Build()
 	if buildErr != nil {
 		return x, false, buildErr
 	}
-	err := s.db.QueryRowContext(ctx, queryValue, args...).Scan(&x.Job.ID, &x.Job.JobID, &x.Job.Provider, &x.Job.Operation, &x.Job.Status, &x.Job.Checkpoint, &x.Job.Cursor, &x.Job.Total, &x.Job.ResultChunks, &x.Job.FencingToken, &x.Job.ArtifactID, &x.Job.ErrorCode, &created, &updated, &x.Scope.WorkspaceID, &x.Scope.ActorID, &x.Scope.RoleKey, &x.Job.ReferenceID, &x.ObjectKey, &x.Payload, &x.Attempts)
+	err := s.db.QueryRowContext(ctx, queryValue, args...).Scan(&x.Job.ID, &x.Job.JobID, &x.Job.Provider, &x.Job.Operation, &x.Job.Status, &x.Job.Checkpoint, &x.Job.Cursor, &x.Job.Total, &x.Job.ResultChunks, &x.Job.FencingToken, &x.Job.ArtifactID, &x.Job.ErrorCode, &created, &updated, &x.Scope.WorkspaceID, &x.Scope.ActorID, &x.Scope.RoleKey, &x.Job.ReferenceID, &x.ObjectKey, &x.Payload, &x.TraceContext, &x.Attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, false, nil
 	}

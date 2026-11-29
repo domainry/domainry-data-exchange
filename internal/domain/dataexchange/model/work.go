@@ -13,7 +13,10 @@ type WorkItem struct {
 	Scope     dataexchange.Scope
 	ObjectKey string
 	Payload   []byte
-	Attempts  int
+	// TraceContext is the framework-owned durable producer link. Application
+	// processors must never forward it to Data Exchange providers.
+	TraceContext []byte
+	Attempts     int
 }
 
 type ArtifactRecord struct {

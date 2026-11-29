@@ -345,6 +345,9 @@ func TestModuleBindingExposesOwnedHTTPAdapter(t *testing.T) {
 	if !ok || monitoringBinding.MonitoringProvider() == nil || monitoringBinding.MonitoringProvider().Descriptor().Owner != "data_exchange" {
 		t.Fatalf("Data Exchange Module monitoring bridge=%v", monitoringBinding)
 	}
+	if _, ok := monitoringBinding.MonitoringProvider().(monitoringmodulehost.TraceDetailResolver); !ok {
+		t.Fatal("Data Exchange Module monitoring provider does not expose Owner trace details")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := binding.Start(ctx, dataexchange.WorkerConfig{Enabled: true, PollInterval: time.Hour, BatchSize: 25})
 	observation, err := monitoringBinding.MonitoringProvider().Observe(t.Context())

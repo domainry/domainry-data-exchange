@@ -46,6 +46,7 @@ func jobsTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 		required("idempotency_key", ormschema.TextKey(191)),
 		required("request_sha256", ormschema.TextKey(64)),
 		required("request_payload", ormschema.LongText()),
+		required("trace_context", ormschema.LongText()).DefaultValue("{}"),
 		required("status", ormschema.TextKey(64)),
 		required("checkpoint_value", ormschema.Integer()).DefaultValue(0),
 		required("checkpoint_cursor", ormschema.TextKey(191)).DefaultValue(""),

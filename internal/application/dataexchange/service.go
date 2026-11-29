@@ -51,7 +51,10 @@ func (b *Service) SubmitImport(ctx context.Context, r dataexchange.ImportRequest
 	if _, ok := b.host.ImportProvider(r.Provider); !ok {
 		return dataexchange.Job{}, false, fmt.Errorf("Data Exchange import provider %q is unavailable", r.Provider)
 	}
-	return b.store.SubmitImport(ctx, r)
+	ctx, span := startDataExchangeSubmitTrace(ctx, "import")
+	job, replayed, err := b.store.SubmitImport(ctx, r)
+	finishDataExchangeSubmitTrace(span, job, replayed, err)
+	return job, replayed, err
 }
 func (b *Service) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) (dataexchange.Job, bool, error) {
 	if e := dataexchangeservice.ValidateExportRequest(r); e != nil {
@@ -60,7 +63,10 @@ func (b *Service) SubmitExport(ctx context.Context, r dataexchange.ExportRequest
 	if _, ok := b.host.ExportProvider(r.Provider); !ok {
 		return dataexchange.Job{}, false, fmt.Errorf("Data Exchange export provider %q is unavailable", r.Provider)
 	}
-	return b.store.SubmitExport(ctx, r)
+	ctx, span := startDataExchangeSubmitTrace(ctx, "export")
+	job, replayed, err := b.store.SubmitExport(ctx, r)
+	finishDataExchangeSubmitTrace(span, job, replayed, err)
+	return job, replayed, err
 }
 
 // MaterializeExport claims only the requested durable export job and runs the
@@ -178,8 +184,10 @@ func (b *Service) Start(parent context.Context, c dataexchange.WorkerConfig) <-c
 	})
 }
 
-func (b *Service) processClaimed(ctx context.Context, x dataexchangemodel.WorkItem, leaseTTL time.Duration) error {
-	if err := b.processWithHeartbeat(ctx, x, leaseTTL); err != nil {
+func (b *Service) processClaimed(ctx context.Context, x dataexchangemodel.WorkItem, leaseTTL time.Duration) (err error) {
+	ctx, span := startDataExchangeRunTrace(ctx, x)
+	defer func() { finishDataExchangeRunTrace(span, x, err) }()
+	if err = b.processWithHeartbeat(ctx, x, leaseTTL); err != nil {
 		failCtx := b.store.Scoped(context.WithoutCancel(ctx), x.Scope.WorkspaceID, x.Job.LeaseOwner)
 		plan := dataexchangeservice.PlanProcessingFailure(x.Attempts, "processing_failed", time.Now().UTC())
 		if failErr := b.store.Fail(failCtx, x, plan); failErr != nil {
