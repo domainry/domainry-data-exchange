@@ -30,18 +30,19 @@ const sourceChunkBytes = 1 << 20
 const dataExchangeWorkerScopeOwner = sharedworkerscope.OwnerDataExchange
 
 type Store struct {
-	db               *sql.DB
-	engine           persistenceengine.Engine
-	renderer         ormdialect.Renderer
-	artifacts        sharedartifact.Store
-	workerScopes     *sharedworkerscope.Store
-	workspaceContext func(context.Context, string, string) context.Context
-	subjectLifecycle atomic.Bool
+	db                    *sql.DB
+	engine                persistenceengine.Engine
+	renderer              ormdialect.Renderer
+	artifacts             sharedartifact.Store
+	workerScopes          *sharedworkerscope.Store
+	workspaceContext      func(context.Context, string, string) context.Context
+	monitoringWorkerOwner string
+	subjectLifecycle      atomic.Bool
 }
 
 var _ dataexchangerepository.JobRepository = (*Store)(nil)
 
-func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifacts sharedartifact.Store, workspaceContext func(context.Context, string, string) context.Context) (*Store, error) {
+func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifacts sharedartifact.Store, workspaceContext func(context.Context, string, string) context.Context, monitoringWorkerOwner string) (*Store, error) {
 	if engine == nil {
 		return nil, fmt.Errorf("Data Exchange database engine is required")
 	}
@@ -49,7 +50,11 @@ func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifa
 		return nil, fmt.Errorf("Data Exchange shared Artifact store is required")
 	}
 	renderer := engine.Dialect().WithSchema(schema)
-	return &Store{db: db, engine: engine, renderer: renderer, artifacts: artifacts, workerScopes: sharedworkerscope.NewStore(db, renderer), workspaceContext: workspaceContext}, nil
+	workerOwner := strings.TrimSpace(monitoringWorkerOwner)
+	if workerOwner == "" {
+		return nil, fmt.Errorf("Data Exchange monitoring worker owner is required")
+	}
+	return &Store{db: db, engine: engine, renderer: renderer, artifacts: artifacts, workerScopes: sharedworkerscope.NewStore(db, renderer), workspaceContext: workspaceContext, monitoringWorkerOwner: workerOwner}, nil
 }
 func (s *Store) Scoped(ctx context.Context, workspace, actor string) context.Context {
 	if s.workspaceContext != nil {
@@ -138,8 +143,8 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 			_, _ = h.Write(part)
 			digest := sha256.Sum256(part)
 			insert := query.NewInsertBuilder(s.renderer, "_data_exchange_job_chunks").
-				Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "created_at").
-				Values(r.Scope.WorkspaceID, stagingID, "source", chunks, part, hex.EncodeToString(digest[:]), time.Now().UTC().UnixMilli())
+				Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
+				Values(r.Scope.WorkspaceID, stagingID, "source", chunks, part, hex.EncodeToString(digest[:]), len(part), time.Now().UTC().UnixMilli())
 			if _, err = execute(ctx, tx, insert); err != nil {
 				return dataexchange.Job{}, false, err
 			}
@@ -604,8 +609,8 @@ func (s *Store) CommitResultPage(ctx context.Context, x dataexchangemodel.WorkIt
 	}
 	defer tx.Rollback()
 	insert := query.NewInsertBuilder(s.renderer, "_data_exchange_job_chunks").
-		Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "created_at").
-		Values(x.Scope.WorkspaceID, x.Job.JobID, "result", seq, content, hex.EncodeToString(d[:]), time.Now().UTC().UnixMilli())
+		Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
+		Values(x.Scope.WorkspaceID, x.Job.JobID, "result", seq, content, hex.EncodeToString(d[:]), len(content), time.Now().UTC().UnixMilli())
 	if _, err = execute(ctx, tx, insert); err != nil {
 		return err
 	}

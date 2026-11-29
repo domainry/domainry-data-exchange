@@ -10,6 +10,8 @@ import (
 	persistenceengine "github.com/domainry/domainry-data-exchange/internal/infrastructure/persistence"
 	persistence "github.com/domainry/domainry-data-exchange/internal/infrastructure/persistence/database/dataexchange"
 	persistenceschema "github.com/domainry/domainry-data-exchange/internal/infrastructure/persistence/database/schema"
+	dataexchangemonitoring "github.com/domainry/domainry-data-exchange/internal/monitoring"
+	"github.com/domainry/domainry-data-exchange/internal/monitoringmodel"
 	modulehttptransport "github.com/domainry/domainry-data-exchange/internal/transport/http/module"
 	sharedartifact "github.com/domainry/domainry-foundation/artifact"
 	"github.com/domainry/domainry-foundation/modulehttp"
@@ -52,11 +54,19 @@ func (*Factory) OpenModule(ctx context.Context, application dataexchange.Applica
 	if _, err := sharedworkerscope.Open(ctx, host.Database(), renderer, workerScopeMigrationRegistrar{target: host.Migrations()}); err != nil {
 		return nil, fmt.Errorf("open Data Exchange Worker Scope persistence: %w", err)
 	}
-	store, err := persistence.NewStore(host.Database(), engine, host.Migrations().Schema(), artifacts, host.WorkspaceContext)
+	workerOwner := application.RuntimeID + ":" + application.ApplicationID
+	store, err := persistence.NewStore(host.Database(), engine, host.Migrations().Schema(), artifacts, host.WorkspaceContext, workerOwner)
 	if err != nil {
 		return nil, err
 	}
-	binding := dataexchangesdkadapter.NewBinding(application, host, store)
+	monitoringRuntime := dataexchangemonitoring.NewRuntimeState()
+	monitoringProvider, err := dataexchangemonitoring.NewProvider(dataexchangemonitoring.Sources{Persistence: store, Runtime: func() monitoringmodel.RuntimeSnapshot {
+		return monitoringRuntime.Snapshot()
+	}})
+	if err != nil {
+		return nil, err
+	}
+	binding := dataexchangesdkadapter.NewBinding(application, host, store, monitoringProvider, monitoringRuntime)
 	adapter, err := modulehttptransport.NewAdapter(binding, host)
 	if err != nil {
 		return nil, err

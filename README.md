@@ -58,6 +58,31 @@ the provider's business-data access.
 
 White-label presentation is intentionally outside this module.
 
+## Monitoring
+
+The embedded Binding exposes one typed `data_exchange` Monitoring Provider to
+the Runtime registry. The Provider reads only source-owned durable job/chunk
+facts and exports an installation-level, low-cardinality view:
+
+- `data_exchange.job` contains queued and retrying jobs, expired running
+  leases, terminal dead letters, oldest recovery age, and five-minute durable
+  arrival/completion rates;
+- `data_exchange.worker_slots` is the single serial background processor.
+  `WorkerConfig.BatchSize` is only the maximum jobs processed consecutively in
+  one tick and is not execution concurrency;
+- `data_exchange.execution_concurrency` reports all live durable leases,
+  including request-inline export execution. It has no configured limit because
+  the current SDK/host contract has no inline-execution admission ceiling;
+- `data_exchange.artifact_storage` reports the exact bytes in source/result
+  chunks. It has no configured limit because the host database/storage contract
+  exposes no Data Exchange-specific quota;
+- `data_exchange.job_completion` is a five-minute 99% objective over durable
+  terminal jobs: completed is good, failed/dead-letter is bad, and cancelled is
+  excluded.
+
+Missing limits stay absent. HTTP concurrency, database connection limits, and
+batch size are not substituted for execution or artifact capacity.
+
 ## Account erasure
 
 `SubjectLifecycleBinding` supplies a privileged owner port to Lifecycle; it is

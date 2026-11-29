@@ -24,6 +24,8 @@ import (
 	"github.com/domainry/domainry-foundation/modulehttp"
 	sharedworkerscope "github.com/domainry/domainry-foundation/workerscope"
 	identitysdk "github.com/domainry/domainry-identity-sdk"
+	monitoringcontract "github.com/domainry/domainry-monitoring-sdk/contract"
+	monitoringmodulehost "github.com/domainry/domainry-monitoring-sdk/modulehost"
 	_ "modernc.org/sqlite"
 )
 
@@ -214,11 +216,11 @@ func openArtifactTestBindingStore(t *testing.T) (*exchange.Binding, *persistence
 		t.Fatal(err)
 	}
 	applyWorkerScopeMigrations(t, db, engine)
-	store, err := persistence.NewStore(db, engine, "", host.artifacts, host.WorkspaceContext)
+	store, err := persistence.NewStore(db, engine, "", host.artifacts, host.WorkspaceContext, "runtime:app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exchange.NewBinding(dataexchange.ApplicationRef{ApplicationID: "app", RuntimeID: "runtime"}, host, store), store, db, exports
+	return exchange.NewBinding(dataexchange.ApplicationRef{ApplicationID: "app", RuntimeID: "runtime"}, host, store, nil, nil), store, db, exports
 }
 
 func openTestBindingStore(t *testing.T) (dataexchange.Binding, *persistence.Store, *sql.DB) {
@@ -242,11 +244,11 @@ func openTestBindingStore(t *testing.T) (dataexchange.Binding, *persistence.Stor
 		t.Fatal(err)
 	}
 	applyWorkerScopeMigrations(t, db, engine)
-	store, err := persistence.NewStore(db, engine, "", h.artifacts, h.WorkspaceContext)
+	store, err := persistence.NewStore(db, engine, "", h.artifacts, h.WorkspaceContext, "runtime:app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exchange.NewBinding(dataexchange.ApplicationRef{ApplicationID: "app", RuntimeID: "runtime"}, h, store), store, db
+	return exchange.NewBinding(dataexchange.ApplicationRef{ApplicationID: "app", RuntimeID: "runtime"}, h, store, nil, nil), store, db
 }
 
 func applyWorkerScopeMigrations(t *testing.T, db *sql.DB, engine persistenceengine.Engine) {
@@ -336,6 +338,33 @@ func TestModuleBindingExposesOwnedHTTPAdapter(t *testing.T) {
 	}
 	if err := modulehttp.ValidateAdapter(adapters[0]); err != nil {
 		t.Fatal(err)
+	}
+	monitoringBinding, ok := binding.(interface {
+		MonitoringProvider() monitoringmodulehost.Provider
+	})
+	if !ok || monitoringBinding.MonitoringProvider() == nil || monitoringBinding.MonitoringProvider().Descriptor().Owner != "data_exchange" {
+		t.Fatalf("Data Exchange Module monitoring bridge=%v", monitoringBinding)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := binding.Start(ctx, dataexchange.WorkerConfig{Enabled: true, PollInterval: time.Hour, BatchSize: 25})
+	observation, err := monitoringBinding.MonitoringProvider().Observe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerAvailable := false
+	for _, capacity := range observation.Capacities {
+		if capacity.Key == "data_exchange.worker_slots" && capacity.Meta.Availability == monitoringcontract.AvailabilityAvailable {
+			workerAvailable = true
+		}
+	}
+	if !workerAvailable {
+		t.Fatalf("running worker was not reflected: %+v", observation.Capacities)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("Data Exchange worker did not stop")
 	}
 }
 

@@ -77,6 +77,7 @@ func jobChunksTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 		required("sequence_no", ormschema.Integer()),
 		required("content", ormschema.LongText()),
 		required("content_sha256", ormschema.TextKey(64)),
+		required("content_bytes", ormschema.BigInt()).DefaultValue(0),
 		required("created_at", ormschema.BigInt()),
 	).PrimaryKey("id").Unique("workspace_id", "job_id", "direction", "sequence_no")
 }
