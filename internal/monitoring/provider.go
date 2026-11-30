@@ -18,9 +18,6 @@ const (
 	capacityWorkerSlots                = "data_exchange.worker_slots"
 	queueJob                           = "data_exchange.job"
 	sloJobCompletion                   = "data_exchange.job_completion"
-	controlPause                       = "data_exchange.pause"
-	controlRedrive                     = "data_exchange.redrive"
-	controlResume                      = "data_exchange.resume"
 	freshnessSeconds             int64 = 30
 )
 
@@ -50,7 +47,7 @@ func NewProvider(sources Sources) (*Provider, error) {
 	descriptor := monitoringcontract.SealOwnerDescriptor(monitoringcontract.OwnerDescriptor{
 		Owner: ownerDataExchange, Module: ownerDataExchange, Service: "domainry-data-exchange", Topology: "module", FreshnessSeconds: freshnessSeconds,
 		CapacityKeys: []string{capacityArtifactStorage, capacityExecutionConcurrency, capacityWorkerSlots}, QueueKeys: []string{queueJob},
-		SLOKeys: []string{sloJobCompletion}, ControlKeys: []string{controlPause, controlRedrive, controlResume},
+		SLOKeys: []string{sloJobCompletion},
 	})
 	return &Provider{sources: sources, descriptor: descriptor, now: func() time.Time { return time.Now().UTC() }}, nil
 }
@@ -97,11 +94,7 @@ func (provider *Provider) Observe(ctx context.Context) (monitoringcontract.Owner
 		},
 		Queues:    []monitoringcontract.QueueObservation{jobQueue(persistence, observedAt)},
 		SLOInputs: []monitoringcontract.SLOInput{jobCompletionSLO(persistence, observedAt)},
-		Controls: []monitoringcontract.ControlDescriptor{
-			{Key: controlPause, Label: "Pause Data Exchange processing", Effect: "write", Risk: "medium", Permission: "data_exchange.operations.pause"},
-			{Key: controlRedrive, Label: "Redrive Data Exchange dead letters", Effect: "write", Risk: "high", Permission: "data_exchange.operations.redrive"},
-			{Key: controlResume, Label: "Resume Data Exchange processing", Effect: "write", Risk: "medium", Permission: "data_exchange.operations.resume"},
-		},
+		Controls:  []monitoringcontract.ControlDescriptor{},
 	}
 	observation.Status = dataExchangeStatus(observation)
 	return observation.Normalize(), nil

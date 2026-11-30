@@ -59,7 +59,7 @@ func TestProviderDeclaresExactDataExchangeInventoryAndHonestLimits(t *testing.T)
 	}
 	provider.now = func() time.Time { return now }
 	descriptor := provider.Descriptor()
-	if !reflect.DeepEqual(descriptor.CapacityKeys, []string{capacityArtifactStorage, capacityExecutionConcurrency, capacityWorkerSlots}) || !reflect.DeepEqual(descriptor.QueueKeys, []string{queueJob}) || !reflect.DeepEqual(descriptor.SLOKeys, []string{sloJobCompletion}) || !reflect.DeepEqual(descriptor.ControlKeys, []string{controlPause, controlRedrive, controlResume}) || len(descriptor.DependencyKeys) != 0 {
+	if !reflect.DeepEqual(descriptor.CapacityKeys, []string{capacityArtifactStorage, capacityExecutionConcurrency, capacityWorkerSlots}) || !reflect.DeepEqual(descriptor.QueueKeys, []string{queueJob}) || !reflect.DeepEqual(descriptor.SLOKeys, []string{sloJobCompletion}) || len(descriptor.ControlKeys) != 0 || len(descriptor.DependencyKeys) != 0 {
 		t.Fatalf("unexpected descriptor inventory: %+v", descriptor)
 	}
 	observation, err := provider.Observe(t.Context())
