@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/domainry/domainry-data-exchange-sdk v0.3.23
-	github.com/domainry/domainry-foundation v0.2.32
+	github.com/domainry/domainry-foundation v0.2.37
 	github.com/domainry/domainry-identity-sdk v0.1.46
 	github.com/domainry/domainry-monitoring-sdk v0.2.3
 	github.com/domainry/domainry-orm v0.1.34
