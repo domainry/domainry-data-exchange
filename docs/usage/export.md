@@ -34,11 +34,11 @@ The source owner or Report provides stable authorized pages/canonical bytes. Dat
 
 ## Example
 
-A Workspace administrator requests two million customers. The customer owner freezes the authorized source contract and stable cursor; Data Exchange consumes pages under the original Workspace/row scope, checkpoints progress, writes canonical bytes, verifies hash/size, and publishes one Artifact with retention and download expiry. For a Report export, Report owns definition, parameters, scope, and snapshot/as-of semantics while Data Exchange owns job/chunks/file/download. When the credential or Artifact download window expires, the system retains integrity/audit evidence and returns an explicit expired result; it does not rerun the source query and pretend the new bytes are the same file. A single online page uses the source query directly.
+A Tenant administrator requests two million customers. The customer owner freezes the authorized source contract and stable cursor; Data Exchange consumes pages under the original Tenant/row scope, checkpoints progress, writes canonical bytes, verifies hash/size, and publishes one Artifact with retention and download expiry. For a Report export, Report owns definition, parameters, scope, and snapshot/as-of semantics while Data Exchange owns job/chunks/file/download. When the credential or Artifact download window expires, the system retains integrity/audit evidence and returns an explicit expired result; it does not rerun the source query and pretend the new bytes are the same file. A single online page uses the source query directly.
 
 ## Permissions and scope
 
-Export and artifact download are separate permissions. The generated artifact preserves the requesting principal’s Workspace and row scope.
+Export and artifact download are separate permissions. The generated artifact preserves the requesting principal’s Tenant and row scope.
 
 ## Boundaries
 

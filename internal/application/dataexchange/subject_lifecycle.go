@@ -24,8 +24,8 @@ func (b *Service) BindSubjectLifecyclePersistence() error {
 	return nil
 }
 
-func (b *Service) subjectLifecycleRepository(ctx context.Context, workspace, subject string) (repository.SubjectLifecycleRepository, error) {
-	if strings.TrimSpace(workspace) == "" || workspace != requestcontext.WorkspaceID(ctx) || strings.TrimSpace(subject) == "" {
+func (b *Service) subjectLifecycleRepository(ctx context.Context, tenant, subject string) (repository.SubjectLifecycleRepository, error) {
+	if strings.TrimSpace(tenant) == "" || tenant != requestcontext.TenantID(ctx) || strings.TrimSpace(subject) == "" {
 		return nil, fmt.Errorf("Data Exchange subject lifecycle scope mismatch")
 	}
 	store, ok := b.store.(repository.SubjectLifecycleRepository)
@@ -53,24 +53,24 @@ func validateSubjectErasure(request sdk.SubjectErasureRequest) error {
 	return nil
 }
 
-func (b *Service) PreviewSubject(ctx context.Context, workspace, subject string) (json.RawMessage, error) {
-	store, err := b.subjectLifecycleRepository(ctx, workspace, subject)
+func (b *Service) PreviewSubject(ctx context.Context, tenant, subject string) (json.RawMessage, error) {
+	store, err := b.subjectLifecycleRepository(ctx, tenant, subject)
 	if err != nil {
 		return nil, err
 	}
-	return store.PreviewSubject(ctx, workspace, subject)
+	return store.PreviewSubject(ctx, tenant, subject)
 }
 
-func (b *Service) ExportSubject(ctx context.Context, workspace, subject string) (json.RawMessage, error) {
+func (b *Service) ExportSubject(ctx context.Context, tenant, subject string) (json.RawMessage, error) {
 	// Job identity and state are exported without copying raw import/export PII.
-	return b.PreviewSubject(ctx, workspace, subject)
+	return b.PreviewSubject(ctx, tenant, subject)
 }
 
 func (b *Service) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectErasureRequest) (json.RawMessage, error) {
 	if err := validateSubjectErasure(request); err != nil {
 		return nil, err
 	}
-	store, err := b.subjectLifecycleRepository(ctx, request.WorkspaceID, request.SubjectID)
+	store, err := b.subjectLifecycleRepository(ctx, request.TenantID, request.SubjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +81,7 @@ func (b *Service) ErasePreparedSubject(ctx context.Context, request sdk.SubjectE
 	if err := validateSubjectErasure(request); err != nil {
 		return nil, err
 	}
-	store, err := b.subjectLifecycleRepository(ctx, request.WorkspaceID, request.SubjectID)
+	store, err := b.subjectLifecycleRepository(ctx, request.TenantID, request.SubjectID)
 	if err != nil {
 		return nil, err
 	}

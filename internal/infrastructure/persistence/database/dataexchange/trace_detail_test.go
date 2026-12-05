@@ -21,13 +21,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestDataExchangeTraceDetailIsWorkspaceScopedRedactedAndKeepsOriginalProducer(t *testing.T) {
+func TestDataExchangeTraceDetailIsTenantScopedRedactedAndKeepsOriginalProducer(t *testing.T) {
 	store, database := openDataExchangeTraceStore(t)
 	traceID, _ := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
 	spanID, _ := trace.SpanIDFromHex("00f067aa0ba902b7")
 	producer := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID, TraceFlags: trace.FlagsSampled}))
 	request := dataexchange.ExportRequest{
-		Scope:    dataexchange.Scope{WorkspaceID: "workspace-a", ActorID: "owner-a", RoleKey: "operator"},
+		Scope:    dataexchange.Scope{TenantID: "tenant-a", ActorID: "owner-a", RoleKey: "operator"},
 		Provider: "records", ObjectKey: "contact", IdempotencyKey: "trace-job",
 		ReferenceID: "report-42", Options: []byte(`{"customer":"acme","password":"password-value","authorization":"Bearer secret-token"}`),
 	}
@@ -36,7 +36,7 @@ func TestDataExchangeTraceDetailIsWorkspaceScopedRedactedAndKeepsOriginalProduce
 		t.Fatalf("job=%+v replayed=%v err=%v", job, replayed, err)
 	}
 	var durableContext string
-	if err = database.QueryRow(`SELECT trace_context FROM _data_exchange_jobs WHERE workspace_id=? AND job_id=?`, request.Scope.WorkspaceID, job.JobID).Scan(&durableContext); err != nil {
+	if err = database.QueryRow(`SELECT trace_context FROM _data_exchange_jobs WHERE tenant_id=? AND job_id=?`, request.Scope.TenantID, job.JobID).Scan(&durableContext); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(durableContext, traceID.String()) || !strings.Contains(durableContext, job.JobID) {
@@ -60,7 +60,7 @@ func TestDataExchangeTraceDetailIsWorkspaceScopedRedactedAndKeepsOriginalProduce
 	if err != nil || !claimed || second.Attempts != 1 {
 		t.Fatalf("second claim=%v item=%+v err=%v", claimed, second, err)
 	}
-	if err = database.QueryRow(`SELECT trace_context FROM _data_exchange_jobs WHERE workspace_id=? AND job_id=?`, request.Scope.WorkspaceID, job.JobID).Scan(&durableContext); err != nil {
+	if err = database.QueryRow(`SELECT trace_context FROM _data_exchange_jobs WHERE tenant_id=? AND job_id=?`, request.Scope.TenantID, job.JobID).Scan(&durableContext); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(durableContext, traceID.String()) || strings.Contains(durableContext, secondTraceID.String()) {
@@ -74,7 +74,7 @@ func TestDataExchangeTraceDetailIsWorkspaceScopedRedactedAndKeepsOriginalProduce
 		ContentReference: monitoringmodel.ContentReference("job", job.JobID),
 		SpanKind:         "data_exchange", OperationKey: "data_exchange.job.process", Attempt: &attempt,
 	}
-	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator", RequestID: strings.Repeat("a", 32)}
+	principal := monitoringcontract.TraceDetailPrincipal{TenantID: "tenant-a", SubjectID: "operator", RequestID: strings.Repeat("a", 32)}
 	detail, err := store.DataExchangeTraceDetail(t.Context(), selector, principal)
 	if err != nil {
 		t.Fatal(err)
@@ -94,9 +94,9 @@ func TestDataExchangeTraceDetailIsWorkspaceScopedRedactedAndKeepsOriginalProduce
 	}
 
 	foreign := principal
-	foreign.WorkspaceID = "workspace-b"
+	foreign.TenantID = "tenant-b"
 	if _, err = store.DataExchangeTraceDetail(t.Context(), selector, foreign); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
-		t.Fatalf("cross-workspace lookup err=%v", err)
+		t.Fatalf("cross-tenant lookup err=%v", err)
 	}
 	selector.ContentReference = monitoringmodel.ContentReference("job", "invented")
 	if _, err = store.DataExchangeTraceDetail(t.Context(), selector, principal); monitoringcontract.TraceDetailErrorCodeOf(err) != monitoringcontract.TraceDetailErrorNotFound {
@@ -152,8 +152,8 @@ func openDataExchangeTraceStore(t *testing.T) (*Store, *sql.DB) {
 	}
 	store := &Store{
 		db: database, engine: engine, renderer: renderer, workerScopes: sharedworkerscope.NewStore(database, renderer),
-		workspaceContext: func(ctx context.Context, workspace, actor string) context.Context {
-			return requestcontext.WithActorID(requestcontext.WithWorkspaceID(ctx, workspace), actor)
+		tenantContext: func(ctx context.Context, tenant, actor string) context.Context {
+			return requestcontext.WithActorID(requestcontext.WithTenantID(ctx, tenant), actor)
 		},
 		monitoringWorkerOwner: "runtime:app",
 	}

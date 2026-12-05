@@ -15,10 +15,10 @@ func TestSubjectErasureFenceJoinsBusinessRequestID(t *testing.T) {
 	}
 	defer database.Close()
 	for _, statement := range []string{
-		"CREATE TABLE _subject_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, workspace_id TEXT NOT NULL, request_type TEXT NOT NULL, kind TEXT NOT NULL, resolved_identity TEXT NOT NULL)",
-		"CREATE TABLE _subject_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, request_id TEXT NOT NULL, owner TEXT NOT NULL, operation TEXT NOT NULL)",
-		"INSERT INTO _subject_requests (request_id,workspace_id,request_type,kind,resolved_identity) VALUES ('request-business','workspace','internal','erase','subject')",
-		"INSERT INTO _subject_steps (workspace_id,request_id,owner,operation) VALUES ('workspace','request-business','lifecycle','erase_fence')",
+		"CREATE TABLE _subject_requests (id INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL, tenant_id TEXT NOT NULL, request_type TEXT NOT NULL, kind TEXT NOT NULL, resolved_identity TEXT NOT NULL)",
+		"CREATE TABLE _subject_steps (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, owner TEXT NOT NULL, operation TEXT NOT NULL)",
+		"INSERT INTO _subject_requests (request_id,tenant_id,request_type,kind,resolved_identity) VALUES ('request-business','tenant','internal','erase','subject')",
+		"INSERT INTO _subject_steps (tenant_id,request_id,owner,operation) VALUES ('tenant','request-business','lifecycle','erase_fence')",
 	} {
 		if _, err := database.ExecContext(t.Context(), statement); err != nil {
 			t.Fatal(err)
@@ -29,16 +29,16 @@ func TestSubjectErasureFenceJoinsBusinessRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, scope := range []struct {
-		workspace, subject, request string
-		found                       bool
+		tenant, subject, request string
+		found                    bool
 	}{
-		{"workspace", "subject", "request-business", true},
-		{"workspace", "subject", "", true},
-		{"other-workspace", "subject", "", false},
-		{"workspace", "other-subject", "", false},
-		{"workspace", "subject", "another-request", false},
+		{"tenant", "subject", "request-business", true},
+		{"tenant", "subject", "", true},
+		{"other-tenant", "subject", "", false},
+		{"tenant", "other-subject", "", false},
+		{"tenant", "subject", "another-request", false},
 	} {
-		statement, args, err := sharedSubjectFenceRequests(renderer, scope.workspace, scope.subject, scope.request).Build()
+		statement, args, err := sharedSubjectFenceRequests(renderer, scope.tenant, scope.subject, scope.request).Build()
 		if err != nil {
 			t.Fatal(err)
 		}

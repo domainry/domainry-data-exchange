@@ -31,16 +31,16 @@ type ArtifactRecord struct {
 // JobAccess is the storage-facing projection of one exact Permission grant.
 // It is deliberately not a role-authoring or public RecordScope protocol.
 // Job-management Permissions require `owner`, which is pushed into SQL as the
-// authenticated actor in addition to the mandatory workspace.
+// authenticated actor in addition to the mandatory tenant.
 type JobAccess struct {
 	PermissionKey string
-	WorkspaceID   string
+	TenantID      string
 	OwnerActorID  string
 }
 
 func (access JobAccess) Normalized() JobAccess {
 	access.PermissionKey = strings.TrimSpace(access.PermissionKey)
-	access.WorkspaceID = strings.TrimSpace(access.WorkspaceID)
+	access.TenantID = strings.TrimSpace(access.TenantID)
 	access.OwnerActorID = strings.TrimSpace(access.OwnerActorID)
 	return access
 }

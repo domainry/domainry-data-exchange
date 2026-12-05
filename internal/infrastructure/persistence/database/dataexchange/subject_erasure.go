@@ -24,24 +24,24 @@ const (
 	subjectEraseOperation            = "erase"
 )
 
-func sharedSubjectErasureRequestIDs(renderer query.Renderer, workspace, subject string) *query.SelectBuilder {
-	return query.NewWorkspaceSelectBuilder(renderer, sharedSubjectRequestsTable, workspace).Columns("request_id").Where(query.And(
+func sharedSubjectErasureRequestIDs(renderer query.Renderer, tenant, subject string) *query.SelectBuilder {
+	return query.NewTenantSelectBuilder(renderer, sharedSubjectRequestsTable, tenant).Columns("request_id").Where(query.And(
 		query.NotEqual("request_type", "external_erasure"),
 		query.Equal("kind", "erase"),
 		query.Equal("resolved_identity", subject),
 	))
 }
 
-func sharedSubjectFenceRequests(renderer query.Renderer, workspace, subject, request string) *query.SelectBuilder {
+func sharedSubjectFenceRequests(renderer query.Renderer, tenant, subject, request string) *query.SelectBuilder {
 	predicates := []query.Predicate{
 		query.Equal("owner", lifecycleSubjectOwner),
 		query.Equal("operation", subjectEraseFenceOperation),
-		query.InSubquery("request_id", sharedSubjectErasureRequestIDs(renderer, workspace, subject)),
+		query.InSubquery("request_id", sharedSubjectErasureRequestIDs(renderer, tenant, subject)),
 	}
 	if request != "" {
 		predicates = append(predicates, query.Equal("request_id", request))
 	}
-	return query.NewWorkspaceSelectBuilder(renderer, sharedSubjectExecutionStepsTable, workspace).
+	return query.NewTenantSelectBuilder(renderer, sharedSubjectExecutionStepsTable, tenant).
 		Columns("request_id").Where(query.And(predicates...))
 }
 
@@ -53,10 +53,10 @@ type subjectJobPlan struct {
 }
 
 type subjectErasurePlan struct {
-	WorkspaceID string           `json:"workspace_id"`
-	SubjectID   string           `json:"subject_id"`
-	RequestID   string           `json:"request_id"`
-	Jobs        []subjectJobPlan `json:"jobs"`
+	TenantID  string           `json:"tenant_id"`
+	SubjectID string           `json:"subject_id"`
+	RequestID string           `json:"request_id"`
+	Jobs      []subjectJobPlan `json:"jobs"`
 }
 
 type subjectStepQueryer interface {
@@ -69,7 +69,7 @@ type subjectStepExecutor interface {
 }
 
 type persistedSubjectStep struct {
-	WorkspaceID string          `json:"workspace_id"`
+	TenantID    string          `json:"tenant_id"`
 	RequestID   string          `json:"request_id"`
 	Owner       string          `json:"owner"`
 	Operation   string          `json:"operation"`
@@ -81,7 +81,7 @@ func (s *Store) checkSubjectSubmission(ctx context.Context, tx *sql.Tx, scope sd
 	if !s.SubjectLifecyclePersistenceBound() {
 		return nil
 	}
-	statement, args, err := sharedSubjectFenceRequests(s.renderer, scope.WorkspaceID, scope.ActorID, "").Limit(1).Build()
+	statement, args, err := sharedSubjectFenceRequests(s.renderer, scope.TenantID, scope.ActorID, "").Limit(1).Build()
 	if err != nil {
 		return err
 	}
@@ -94,9 +94,9 @@ func (s *Store) checkSubjectSubmission(ctx context.Context, tx *sql.Tx, scope sd
 	return fmt.Errorf("Data Exchange subject is fenced for erasure")
 }
 
-func (s *Store) PreviewSubject(ctx context.Context, workspace, subject string) (json.RawMessage, error) {
-	ctx = s.Scoped(ctx, workspace, "subject-lifecycle")
-	statement, args, err := query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_jobs", workspace).
+func (s *Store) PreviewSubject(ctx context.Context, tenant, subject string) (json.RawMessage, error) {
+	ctx = s.Scoped(ctx, tenant, "subject-lifecycle")
+	statement, args, err := query.NewTenantSelectBuilder(s.renderer, "_data_exchange_jobs", tenant).
 		Columns("id", "job_id", "provider", "operation", "status").Where(query.Equal("actor_id", subject)).OrderBy(query.Ascending("id")).Build()
 	if err != nil {
 		return nil, err
@@ -121,8 +121,8 @@ func (s *Store) PreviewSubject(ctx context.Context, workspace, subject string) (
 	return json.Marshal(map[string]any{"jobs": items})
 }
 
-func (s *Store) sharedSubjectStep(ctx context.Context, executor subjectStepQueryer, workspace, request, operation string) (json.RawMessage, bool, error) {
-	statement, args, err := query.NewWorkspaceSelectBuilder(s.renderer, sharedSubjectExecutionStepsTable, workspace).
+func (s *Store) sharedSubjectStep(ctx context.Context, executor subjectStepQueryer, tenant, request, operation string) (json.RawMessage, bool, error) {
+	statement, args, err := query.NewTenantSelectBuilder(s.renderer, sharedSubjectExecutionStepsTable, tenant).
 		Columns("payload_json").Where(query.And(
 		query.Equal("request_id", request),
 		query.Equal("owner", dataExchangeSubjectOwner),
@@ -138,17 +138,17 @@ func (s *Store) sharedSubjectStep(ctx context.Context, executor subjectStepQuery
 		return nil, false, err
 	}
 	var step persistedSubjectStep
-	if json.Unmarshal([]byte(raw), &step) != nil || step.WorkspaceID != workspace || step.RequestID != request || step.Owner != dataExchangeSubjectOwner || step.Operation != operation || !json.Valid(step.Payload) {
+	if json.Unmarshal([]byte(raw), &step) != nil || step.TenantID != tenant || step.RequestID != request || step.Owner != dataExchangeSubjectOwner || step.Operation != operation || !json.Valid(step.Payload) {
 		return nil, false, fmt.Errorf("Data Exchange shared subject execution step invalid")
 	}
 	return append(json.RawMessage(nil), step.Payload...), true, nil
 }
 
-func (s *Store) saveSharedSubjectStep(ctx context.Context, executor subjectStepExecutor, workspace, request, operation string, payload json.RawMessage) error {
+func (s *Store) saveSharedSubjectStep(ctx context.Context, executor subjectStepExecutor, tenant, request, operation string, payload json.RawMessage) error {
 	if !json.Valid(payload) {
 		return fmt.Errorf("Data Exchange shared subject execution payload invalid")
 	}
-	if previous, found, err := s.sharedSubjectStep(ctx, executor, workspace, request, operation); err != nil {
+	if previous, found, err := s.sharedSubjectStep(ctx, executor, tenant, request, operation); err != nil {
 		return err
 	} else if found {
 		if !bytes.Equal(previous, payload) {
@@ -158,7 +158,7 @@ func (s *Store) saveSharedSubjectStep(ctx context.Context, executor subjectStepE
 	}
 	completedAt := time.Now().UTC()
 	step := persistedSubjectStep{
-		WorkspaceID: workspace,
+		TenantID:    tenant,
 		RequestID:   request,
 		Owner:       dataExchangeSubjectOwner,
 		Operation:   operation,
@@ -169,7 +169,7 @@ func (s *Store) saveSharedSubjectStep(ctx context.Context, executor subjectStepE
 	if err != nil {
 		return err
 	}
-	insert := query.NewWorkspaceInsertBuilder(s.renderer, sharedSubjectExecutionStepsTable, workspace).
+	insert := query.NewTenantInsertBuilder(s.renderer, sharedSubjectExecutionStepsTable, tenant).
 		Columns("request_id", "owner", "operation", "payload_json", "completed_at").
 		Values(request, dataExchangeSubjectOwner, operation, string(raw), completedAt.UnixMilli())
 	_, err = execute(ctx, executor, insert)
@@ -177,7 +177,7 @@ func (s *Store) saveSharedSubjectStep(ctx context.Context, executor subjectStepE
 }
 
 func (s *Store) requireSharedSubjectFence(ctx context.Context, executor subjectStepQueryer, request sdk.SubjectErasureRequest) error {
-	statement, args, err := sharedSubjectFenceRequests(s.renderer, request.WorkspaceID, request.SubjectID, request.RequestID).Build()
+	statement, args, err := sharedSubjectFenceRequests(s.renderer, request.TenantID, request.SubjectID, request.RequestID).Build()
 	if err != nil {
 		return err
 	}
@@ -194,17 +194,17 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 	if !s.SubjectLifecyclePersistenceBound() {
 		return nil, fmt.Errorf("Data Exchange shared subject lifecycle persistence is not bound")
 	}
-	ctx = s.Scoped(ctx, request.WorkspaceID, "subject-lifecycle")
+	ctx = s.Scoped(ctx, request.TenantID, "subject-lifecycle")
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	if saved, found, err := s.sharedSubjectStep(ctx, tx, request.WorkspaceID, request.RequestID, subjectErasePlanOperation); err != nil {
+	if saved, found, err := s.sharedSubjectStep(ctx, tx, request.TenantID, request.RequestID, subjectErasePlanOperation); err != nil {
 		return nil, err
 	} else if found {
 		var previous subjectErasurePlan
-		if json.Unmarshal(saved, &previous) != nil || previous.WorkspaceID != request.WorkspaceID || previous.SubjectID != request.SubjectID || previous.RequestID != request.RequestID {
+		if json.Unmarshal(saved, &previous) != nil || previous.TenantID != request.TenantID || previous.SubjectID != request.SubjectID || previous.RequestID != request.RequestID {
 			return nil, fmt.Errorf("Data Exchange shared erasure plan scope mismatch")
 		}
 		return saved, nil
@@ -212,7 +212,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 	if err = s.requireSharedSubjectFence(ctx, tx, request); err != nil {
 		return nil, err
 	}
-	selectJobs := query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_jobs", request.WorkspaceID).
+	selectJobs := query.NewTenantSelectBuilder(s.renderer, "_data_exchange_jobs", request.TenantID).
 		Columns("id", "job_id", "status", "artifact_id").Where(query.Equal("actor_id", request.SubjectID)).OrderBy(query.Ascending("id"))
 	if s.engine.Capabilities().RowLock {
 		selectJobs.ForUpdate()
@@ -225,7 +225,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 	if err != nil {
 		return nil, err
 	}
-	plan := subjectErasurePlan{WorkspaceID: request.WorkspaceID, SubjectID: request.SubjectID, RequestID: request.RequestID, Jobs: []subjectJobPlan{}}
+	plan := subjectErasurePlan{TenantID: request.TenantID, SubjectID: request.SubjectID, RequestID: request.RequestID, Jobs: []subjectJobPlan{}}
 	for rows.Next() {
 		var id int64
 		var jobID, status, artifactID string
@@ -248,7 +248,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 	// A worker that read a queued row before preparation cannot claim it later.
 	for i := range plan.Jobs {
 		job := &plan.Jobs[i]
-		statement, args, err = query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_job_chunks", request.WorkspaceID).
+		statement, args, err = query.NewTenantSelectBuilder(s.renderer, "_data_exchange_job_chunks", request.TenantID).
 			Projections(query.Project(query.CountAll())).Where(query.Equal("job_id", job.JobID)).Build()
 		if err != nil {
 			return nil, err
@@ -257,7 +257,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 			return nil, err
 		}
 		if job.ArtifactID != "" {
-			artifact, found, readErr := s.artifacts.ByID(sharedartifact.WithExecutor(ctx, tx), request.WorkspaceID, job.ArtifactID)
+			artifact, found, readErr := s.artifacts.ByID(sharedartifact.WithExecutor(ctx, tx), request.TenantID, job.ArtifactID)
 			if readErr != nil {
 				return nil, readErr
 			}
@@ -265,7 +265,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 				return nil, fmt.Errorf("Data Exchange job %s references an invalid shared artifact", job.JobID)
 			}
 		}
-		cancel := query.NewWorkspaceUpdateBuilder(s.renderer, "_data_exchange_jobs", request.WorkspaceID).
+		cancel := query.NewTenantUpdateBuilder(s.renderer, "_data_exchange_jobs", request.TenantID).
 			Set("status", "cancelled").Set("error_code", "subject_erasure_pending").Set("next_attempt_at", int64(0)).
 			SetExpression("fencing_token", query.Add(query.Column("fencing_token"), query.Value(1))).
 			Where(query.And(query.Equal("id", job.ID), query.Equal("actor_id", request.SubjectID), query.Equal("status", "queued")))
@@ -277,7 +277,7 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 	if err != nil {
 		return nil, err
 	}
-	if err = s.saveSharedSubjectStep(ctx, tx, request.WorkspaceID, request.RequestID, subjectErasePlanOperation, raw); err != nil {
+	if err = s.saveSharedSubjectStep(ctx, tx, request.TenantID, request.RequestID, subjectErasePlanOperation, raw); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -288,13 +288,13 @@ func (s *Store) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectEr
 
 func (s *Store) ErasePreparedSubject(ctx context.Context, request sdk.SubjectErasureRequest, raw json.RawMessage) (json.RawMessage, error) {
 	var plan subjectErasurePlan
-	if json.Unmarshal(raw, &plan) != nil || plan.WorkspaceID != request.WorkspaceID || plan.SubjectID != request.SubjectID || plan.RequestID != request.RequestID {
+	if json.Unmarshal(raw, &plan) != nil || plan.TenantID != request.TenantID || plan.SubjectID != request.SubjectID || plan.RequestID != request.RequestID {
 		return nil, fmt.Errorf("Data Exchange erasure plan scope mismatch")
 	}
 	if !s.SubjectLifecyclePersistenceBound() {
 		return nil, fmt.Errorf("Data Exchange shared subject lifecycle persistence is not bound")
 	}
-	ctx = s.Scoped(ctx, request.WorkspaceID, "subject-lifecycle")
+	ctx = s.Scoped(ctx, request.TenantID, "subject-lifecycle")
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
 	if err != nil {
 		return nil, err
@@ -303,27 +303,27 @@ func (s *Store) ErasePreparedSubject(ctx context.Context, request sdk.SubjectEra
 	if err = s.requireSharedSubjectFence(ctx, tx, request); err != nil {
 		return nil, err
 	}
-	saved, found, err := s.sharedSubjectStep(ctx, tx, request.WorkspaceID, request.RequestID, subjectErasePlanOperation)
+	saved, found, err := s.sharedSubjectStep(ctx, tx, request.TenantID, request.RequestID, subjectErasePlanOperation)
 	if err != nil {
 		return nil, err
 	}
 	if !found || !bytes.Equal(saved, raw) {
 		return nil, fmt.Errorf("Data Exchange erasure plan differs from shared Lifecycle step")
 	}
-	if result, completed, err := s.sharedSubjectStep(ctx, tx, request.WorkspaceID, request.RequestID, subjectEraseOperation); err != nil {
+	if result, completed, err := s.sharedSubjectStep(ctx, tx, request.TenantID, request.RequestID, subjectEraseOperation); err != nil {
 		return nil, err
 	} else if completed {
 		return result, nil
 	}
 	chunks, artifacts := 0, 0
 	for _, job := range plan.Jobs {
-		deletion := query.NewWorkspaceDeleteBuilder(s.renderer, "_data_exchange_job_chunks", request.WorkspaceID).Where(query.Equal("job_id", job.JobID))
+		deletion := query.NewTenantDeleteBuilder(s.renderer, "_data_exchange_job_chunks", request.TenantID).Where(query.Equal("job_id", job.JobID))
 		if _, err = execute(ctx, tx, deletion); err != nil {
 			return nil, err
 		}
 		if job.ArtifactID != "" {
 			sharedContext := sharedartifact.WithExecutor(ctx, tx)
-			artifact, found, readErr := s.artifacts.ByID(sharedContext, request.WorkspaceID, job.ArtifactID)
+			artifact, found, readErr := s.artifacts.ByID(sharedContext, request.TenantID, job.ArtifactID)
 			if readErr != nil {
 				return nil, readErr
 			}
@@ -331,7 +331,7 @@ func (s *Store) ErasePreparedSubject(ctx context.Context, request sdk.SubjectEra
 				return nil, fmt.Errorf("Data Exchange job %s shared artifact changed after preparation", job.JobID)
 			}
 			if artifact.Status != sharedartifact.StatusDeleted {
-				changed, transitionErr := s.artifacts.Transition(sharedContext, request.WorkspaceID, artifact.ArtifactID, artifact.Status, sharedartifact.StatusDeleted, artifact.ScanStatus, time.Now().UTC())
+				changed, transitionErr := s.artifacts.Transition(sharedContext, request.TenantID, artifact.ArtifactID, artifact.Status, sharedartifact.StatusDeleted, artifact.ScanStatus, time.Now().UTC())
 				if transitionErr != nil {
 					return nil, transitionErr
 				}
@@ -341,7 +341,7 @@ func (s *Store) ErasePreparedSubject(ctx context.Context, request sdk.SubjectEra
 			}
 			artifacts++
 		}
-		redact := query.NewWorkspaceUpdateBuilder(s.renderer, "_data_exchange_jobs", request.WorkspaceID).
+		redact := query.NewTenantUpdateBuilder(s.renderer, "_data_exchange_jobs", request.TenantID).
 			Set("status", "cancelled").Set("error_code", "subject_erased").Set("request_payload", []byte{}).
 			Set("idempotency_key", "erased:"+fingerprint([]byte(job.JobID))).Set("request_sha256", "").
 			Set("source_sha256", "").Set("source_bytes", 0).Set("source_chunks", 0).Set("result_chunks", 0).
@@ -367,7 +367,7 @@ func (s *Store) ErasePreparedSubject(ctx context.Context, request sdk.SubjectEra
 	if err != nil {
 		return nil, err
 	}
-	if err = s.saveSharedSubjectStep(ctx, tx, request.WorkspaceID, request.RequestID, subjectEraseOperation, outcome); err != nil {
+	if err = s.saveSharedSubjectStep(ctx, tx, request.TenantID, request.RequestID, subjectEraseOperation, outcome); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

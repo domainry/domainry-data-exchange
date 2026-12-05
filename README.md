@@ -10,7 +10,7 @@ does not import implementation packages or maintain a second file engine.
 
 ## Deployments
 
-- `module.Factory` runs in-process and owns `_data_exchange_jobs` and `_data_exchange_job_chunks`; output metadata and job bindings use the host's shared Artifact store, and workspace discovery uses shared Worker Scopes.
+- `module.Factory` runs in-process and owns `_data_exchange_jobs` and `_data_exchange_job_chunks`; output metadata and job bindings use the host's shared Artifact store, and tenant discovery uses shared Worker Scopes.
 - `module.NewSaaSFactory` delegates the same SDK Binding to a SaaS transport. The transport must connect the Runtime Provider bridge before accepting work.
 
 Both deployments expose the same `dataexchange.Binding`. Runtime composition selects a Factory; HTTP and Record application code do not branch on deployment mode.
@@ -21,7 +21,7 @@ Both bindings also expose the Data Exchange-owned `modulehttp.Adapter` for
 `GET /data-exchange/jobs/{jobID}/download`. The host authenticates the request;
 each route requires its same-key `data_exchange.jobs.*` Permission and that
 exact grant's canonical `owner` data scope before repository access. Data
-Exchange derives workspace/actor identity from that authenticated principal
+Exchange derives tenant/actor identity from that authenticated principal
 and never serializes raw provider options, lease state, or fencing tokens. An
 optional provider-owned projector can preserve an existing public Record or
 Report job response without moving domain payload decoding into Data Exchange.
@@ -29,7 +29,7 @@ Report job response without moving domain payload decoding into Data Exchange.
 The durable job is the authorization root. Artifact rows and chunks remain
 linked through the authorized job and do not carry a second copy of role or
 data-scope policy. Owner scope is pushed into SQL as the authenticated
-`actor_id`, and workspace isolation is always part of the same query. Cancel
+`actor_id`, and tenant isolation is always part of the same query. Cancel
 performs its scoped candidate read and final scoped update in one transaction.
 There is currently no bulk job mutation HTTP contract, so no synthetic batch
 API is provided.
@@ -44,7 +44,7 @@ the provider's business-data access.
 - Uploads are read incrementally into bounded chunks; the complete file is never required in one memory buffer.
 - Import validates the complete source before any Apply batch runs.
 - Idempotency compares the immutable source/request fingerprint.
-- Task identity and idempotent replay include the workspace and actor, so two
+- Task identity and idempotent replay include the tenant and actor, so two
   users may use the same key without sharing a task.
 - Export result chunk, next cursor, and progress commit atomically.
 - Each generated export page is format-validated and capped at 16 MiB before
@@ -53,7 +53,7 @@ the provider's business-data access.
 - Heartbeats and fencing tokens prevent a reclaimed worker from committing stale work.
 - Processing failures retry three times with bounded exponential backoff before
   the job enters its terminal failed/dead-letter state.
-- Workspace queue discovery is separated from workspace-scoped job access for PostgreSQL RLS compatibility.
+- Tenant queue discovery is separated from tenant-scoped job access for PostgreSQL RLS compatibility.
 - Artifact downloads stream ordered result chunks.
 
 White-label presentation is intentionally outside this module.
@@ -95,7 +95,7 @@ Execution removes source/result chunks and artifacts and clears personal
 request content, filenames, cursors, references, and raw idempotency keys from
 jobs in one source-owned transaction. Stable task IDs and a redacted terminal
 state remain. A persisted outcome makes retries deterministic; stale workers
-cannot recreate chunks or artifacts. Other actors and workspaces are excluded.
+cannot recreate chunks or artifacts. Other actors and tenants are excluded.
 A SaaS owner must implement `SubjectLifecycleTransport` to participate.
 
 ## Repository architecture

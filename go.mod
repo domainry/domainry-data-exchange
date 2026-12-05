@@ -3,11 +3,11 @@ module github.com/domainry/domainry-data-exchange
 go 1.26.0
 
 require (
-	github.com/domainry/domainry-data-exchange-sdk v0.3.23
-	github.com/domainry/domainry-foundation v0.2.37
-	github.com/domainry/domainry-identity-sdk v0.1.46
-	github.com/domainry/domainry-monitoring-sdk v0.2.3
-	github.com/domainry/domainry-orm v0.1.34
+	github.com/domainry/domainry-data-exchange-sdk v0.3.24
+	github.com/domainry/domainry-foundation v0.2.39
+	github.com/domainry/domainry-identity-sdk v0.1.50
+	github.com/domainry/domainry-monitoring-sdk v0.2.9
+	github.com/domainry/domainry-orm v0.1.36
 	go.opentelemetry.io/otel v1.45.0
 	go.opentelemetry.io/otel/sdk v1.45.0
 	go.opentelemetry.io/otel/trace v1.45.0

@@ -19,19 +19,19 @@ func newTestArtifactStore(t *testing.T, db *sql.DB) *testArtifactStore {
 	t.Helper()
 	for _, statement := range []string{
 		`CREATE TABLE IF NOT EXISTS _artifacts (
-id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL, artifact_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, kind TEXT NOT NULL,
+id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, artifact_id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL, kind TEXT NOT NULL,
 idempotency_key TEXT NOT NULL, created_by TEXT NOT NULL, owner_org_id TEXT NOT NULL DEFAULT '', filename TEXT NOT NULL,
 media_type TEXT NOT NULL, content_sha256 TEXT NOT NULL, size_bytes BIGINT NOT NULL,
 storage_reference TEXT NOT NULL, status TEXT NOT NULL, expires_at BIGINT,
 scan_status TEXT NOT NULL, download_token_sha256 TEXT NOT NULL DEFAULT '',
 authorization_scope_sha256 TEXT NOT NULL DEFAULT '', metadata_json TEXT NOT NULL,
 created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL,
-UNIQUE(workspace_id, owner, kind, idempotency_key))`,
+UNIQUE(tenant_id, owner, kind, idempotency_key))`,
 		`CREATE TABLE IF NOT EXISTS _artifact_bindings (
-workspace_id TEXT NOT NULL, artifact_id TEXT NOT NULL, owner TEXT NOT NULL,
+tenant_id TEXT NOT NULL, artifact_id TEXT NOT NULL, owner TEXT NOT NULL,
 kind TEXT NOT NULL, resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
 field_key TEXT NOT NULL DEFAULT '', metadata_json TEXT NOT NULL, created_at BIGINT NOT NULL,
-UNIQUE(workspace_id, artifact_id, owner, kind, resource_type, resource_id, field_key))`,
+UNIQUE(tenant_id, artifact_id, owner, kind, resource_type, resource_id, field_key))`,
 	} {
 		if _, err := db.ExecContext(t.Context(), statement); err != nil {
 			t.Fatal(err)
@@ -46,10 +46,10 @@ func (s *testArtifactStore) executor(ctx context.Context) sharedartifact.Executo
 
 func (s *testArtifactStore) Register(ctx context.Context, value sharedartifact.Artifact) (sharedartifact.Artifact, bool, error) {
 	_, err := s.executor(ctx).ExecContext(ctx, `INSERT INTO _artifacts (
-workspace_id,artifact_id,owner,kind,idempotency_key,created_by,filename,media_type,content_sha256,size_bytes,
+tenant_id,artifact_id,owner,kind,idempotency_key,created_by,filename,media_type,content_sha256,size_bytes,
 storage_reference,status,expires_at,scan_status,download_token_sha256,authorization_scope_sha256,
 metadata_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		value.WorkspaceID, value.ArtifactID, value.Owner, value.Kind, value.IdempotencyKey, value.CreatedBy,
+		value.TenantID, value.ArtifactID, value.Owner, value.Kind, value.IdempotencyKey, value.CreatedBy,
 		value.Filename, value.MediaType, value.ContentSHA256, value.SizeBytes, value.StorageReference,
 		string(value.Status), artifactTestMillis(value.ExpiresAt), string(value.ScanStatus),
 		value.DownloadTokenSHA256, value.AuthorizationScopeSHA256, string(value.Metadata),
@@ -57,7 +57,7 @@ metadata_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
 	if err == nil {
 		return value, true, nil
 	}
-	existing, found, readErr := s.ByIdempotency(ctx, value.WorkspaceID, value.Owner, value.Kind, value.IdempotencyKey)
+	existing, found, readErr := s.ByIdempotency(ctx, value.TenantID, value.Owner, value.Kind, value.IdempotencyKey)
 	if readErr != nil {
 		return sharedartifact.Artifact{}, false, readErr
 	}
@@ -67,20 +67,20 @@ metadata_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
 	return existing, false, nil
 }
 
-func (s *testArtifactStore) ByID(ctx context.Context, workspace, id string) (sharedartifact.Artifact, bool, error) {
-	return s.find(ctx, `workspace_id=? AND artifact_id=?`, workspace, id)
+func (s *testArtifactStore) ByID(ctx context.Context, tenant, id string) (sharedartifact.Artifact, bool, error) {
+	return s.find(ctx, `tenant_id=? AND artifact_id=?`, tenant, id)
 }
 
-func (s *testArtifactStore) ByDownloadTokenHash(ctx context.Context, workspace, token string) (sharedartifact.Artifact, bool, error) {
-	return s.find(ctx, `workspace_id=? AND download_token_sha256=?`, workspace, token)
+func (s *testArtifactStore) ByDownloadTokenHash(ctx context.Context, tenant, token string) (sharedartifact.Artifact, bool, error) {
+	return s.find(ctx, `tenant_id=? AND download_token_sha256=?`, tenant, token)
 }
 
-func (s *testArtifactStore) ByIdempotency(ctx context.Context, workspace, owner, kind, key string) (sharedartifact.Artifact, bool, error) {
-	return s.find(ctx, `workspace_id=? AND owner=? AND kind=? AND idempotency_key=?`, workspace, owner, kind, key)
+func (s *testArtifactStore) ByIdempotency(ctx context.Context, tenant, owner, kind, key string) (sharedartifact.Artifact, bool, error) {
+	return s.find(ctx, `tenant_id=? AND owner=? AND kind=? AND idempotency_key=?`, tenant, owner, kind, key)
 }
 
 func (s *testArtifactStore) find(ctx context.Context, predicate string, arguments ...any) (sharedartifact.Artifact, bool, error) {
-	row := s.executor(ctx).QueryRowContext(ctx, `SELECT workspace_id,artifact_id,owner,kind,idempotency_key,created_by,filename,media_type,content_sha256,size_bytes,storage_reference,status,expires_at,scan_status,download_token_sha256,authorization_scope_sha256,metadata_json,created_at,updated_at FROM _artifacts WHERE `+predicate, arguments...)
+	row := s.executor(ctx).QueryRowContext(ctx, `SELECT tenant_id,artifact_id,owner,kind,idempotency_key,created_by,filename,media_type,content_sha256,size_bytes,storage_reference,status,expires_at,scan_status,download_token_sha256,authorization_scope_sha256,metadata_json,created_at,updated_at FROM _artifacts WHERE `+predicate, arguments...)
 	value, err := scanTestArtifact(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sharedartifact.Artifact{}, false, nil
@@ -88,8 +88,8 @@ func (s *testArtifactStore) find(ctx context.Context, predicate string, argument
 	return value, err == nil, err
 }
 
-func (s *testArtifactStore) Transition(ctx context.Context, workspace, id string, expected, next sharedartifact.Status, scan sharedartifact.ScanStatus, at time.Time) (bool, error) {
-	result, err := s.executor(ctx).ExecContext(ctx, `UPDATE _artifacts SET status=?,scan_status=?,updated_at=? WHERE workspace_id=? AND artifact_id=? AND status=?`, string(next), string(scan), at.UTC().UnixMilli(), workspace, id, string(expected))
+func (s *testArtifactStore) Transition(ctx context.Context, tenant, id string, expected, next sharedartifact.Status, scan sharedartifact.ScanStatus, at time.Time) (bool, error) {
+	result, err := s.executor(ctx).ExecContext(ctx, `UPDATE _artifacts SET status=?,scan_status=?,updated_at=? WHERE tenant_id=? AND artifact_id=? AND status=?`, string(next), string(scan), at.UTC().UnixMilli(), tenant, id, string(expected))
 	if err != nil {
 		return false, err
 	}
@@ -98,11 +98,11 @@ func (s *testArtifactStore) Transition(ctx context.Context, workspace, id string
 }
 
 func (s *testArtifactStore) Bind(ctx context.Context, value sharedartifact.Binding) (sharedartifact.Binding, bool, error) {
-	_, err := s.executor(ctx).ExecContext(ctx, `INSERT INTO _artifact_bindings (workspace_id,artifact_id,owner,kind,resource_type,resource_id,field_key,metadata_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)`, value.WorkspaceID, value.ArtifactID, value.Owner, value.Kind, value.ResourceType, value.ResourceID, value.FieldKey, string(value.Metadata), value.CreatedAt.UTC().UnixMilli())
+	_, err := s.executor(ctx).ExecContext(ctx, `INSERT INTO _artifact_bindings (tenant_id,artifact_id,owner,kind,resource_type,resource_id,field_key,metadata_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)`, value.TenantID, value.ArtifactID, value.Owner, value.Kind, value.ResourceType, value.ResourceID, value.FieldKey, string(value.Metadata), value.CreatedAt.UTC().UnixMilli())
 	if err == nil {
 		return value, true, nil
 	}
-	values, readErr := s.Bindings(ctx, value.WorkspaceID, value.ArtifactID)
+	values, readErr := s.Bindings(ctx, value.TenantID, value.ArtifactID)
 	if readErr != nil {
 		return sharedartifact.Binding{}, false, readErr
 	}
@@ -114,8 +114,8 @@ func (s *testArtifactStore) Bind(ctx context.Context, value sharedartifact.Bindi
 	return sharedartifact.Binding{}, false, sharedartifact.ErrBindingConflict
 }
 
-func (s *testArtifactStore) Bindings(ctx context.Context, workspace, artifactID string) ([]sharedartifact.Binding, error) {
-	rows, err := s.executor(ctx).QueryContext(ctx, `SELECT workspace_id,artifact_id,owner,kind,resource_type,resource_id,field_key,metadata_json,created_at FROM _artifact_bindings WHERE workspace_id=? AND artifact_id=? ORDER BY created_at,owner,kind,resource_type,resource_id,field_key`, workspace, artifactID)
+func (s *testArtifactStore) Bindings(ctx context.Context, tenant, artifactID string) ([]sharedartifact.Binding, error) {
+	rows, err := s.executor(ctx).QueryContext(ctx, `SELECT tenant_id,artifact_id,owner,kind,resource_type,resource_id,field_key,metadata_json,created_at FROM _artifact_bindings WHERE tenant_id=? AND artifact_id=? ORDER BY created_at,owner,kind,resource_type,resource_id,field_key`, tenant, artifactID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func (s *testArtifactStore) Bindings(ctx context.Context, workspace, artifactID 
 		var value sharedartifact.Binding
 		var metadata string
 		var createdAt int64
-		if err = rows.Scan(&value.WorkspaceID, &value.ArtifactID, &value.Owner, &value.Kind, &value.ResourceType, &value.ResourceID, &value.FieldKey, &metadata, &createdAt); err != nil {
+		if err = rows.Scan(&value.TenantID, &value.ArtifactID, &value.Owner, &value.Kind, &value.ResourceType, &value.ResourceID, &value.FieldKey, &metadata, &createdAt); err != nil {
 			return nil, err
 		}
 		value.Metadata = json.RawMessage(metadata)
@@ -142,7 +142,7 @@ func scanTestArtifact(row artifactTestScanner) (sharedartifact.Artifact, error) 
 	var status, scanStatus, metadata string
 	var expiresAt sql.NullInt64
 	var createdAt, updatedAt int64
-	err := row.Scan(&value.WorkspaceID, &value.ArtifactID, &value.Owner, &value.Kind, &value.IdempotencyKey, &value.CreatedBy, &value.Filename, &value.MediaType, &value.ContentSHA256, &value.SizeBytes, &value.StorageReference, &status, &expiresAt, &scanStatus, &value.DownloadTokenSHA256, &value.AuthorizationScopeSHA256, &metadata, &createdAt, &updatedAt)
+	err := row.Scan(&value.TenantID, &value.ArtifactID, &value.Owner, &value.Kind, &value.IdempotencyKey, &value.CreatedBy, &value.Filename, &value.MediaType, &value.ContentSHA256, &value.SizeBytes, &value.StorageReference, &status, &expiresAt, &scanStatus, &value.DownloadTokenSHA256, &value.AuthorizationScopeSHA256, &metadata, &createdAt, &updatedAt)
 	if err != nil {
 		return value, err
 	}

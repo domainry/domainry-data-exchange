@@ -91,7 +91,7 @@ func (b *Service) MaterializeExport(ctx context.Context, r dataexchange.JobReque
 	}
 	return b.store.Job(ctx, r, dataexchangemodel.JobAccess{
 		PermissionKey: dataexchange.ActionDataExchangeJobGet,
-		WorkspaceID:   strings.TrimSpace(r.Scope.WorkspaceID),
+		TenantID:      strings.TrimSpace(r.Scope.TenantID),
 		OwnerActorID:  strings.TrimSpace(r.Scope.ActorID),
 	})
 }
@@ -188,7 +188,7 @@ func (b *Service) processClaimed(ctx context.Context, x dataexchangemodel.WorkIt
 	ctx, span := startDataExchangeRunTrace(ctx, x)
 	defer func() { finishDataExchangeRunTrace(span, x, err) }()
 	if err = b.processWithHeartbeat(ctx, x, leaseTTL); err != nil {
-		failCtx := b.store.Scoped(context.WithoutCancel(ctx), x.Scope.WorkspaceID, x.Job.LeaseOwner)
+		failCtx := b.store.Scoped(context.WithoutCancel(ctx), x.Scope.TenantID, x.Job.LeaseOwner)
 		plan := dataexchangeservice.PlanProcessingFailure(x.Attempts, "processing_failed", time.Now().UTC())
 		if failErr := b.store.Fail(failCtx, x, plan); failErr != nil {
 			return errors.Join(err, failErr)
@@ -217,7 +217,7 @@ func (b *Service) processWithHeartbeat(parent context.Context, x dataexchangemod
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := b.store.Heartbeat(b.store.Scoped(ctx, x.Scope.WorkspaceID, x.Job.LeaseOwner), x, ttl); err != nil {
+				if err := b.store.Heartbeat(b.store.Scoped(ctx, x.Scope.TenantID, x.Job.LeaseOwner), x, ttl); err != nil {
 					cancel()
 					return
 				}
@@ -238,7 +238,7 @@ func (b *Service) Close(context.Context) error {
 	return nil
 }
 func (b *Service) Process(ctx context.Context, x dataexchangemodel.WorkItem) error {
-	ctx = b.store.Scoped(ctx, x.Scope.WorkspaceID, x.Scope.ActorID)
+	ctx = b.store.Scoped(ctx, x.Scope.TenantID, x.Scope.ActorID)
 	switch x.Job.Operation {
 	case "import":
 		return b.processImport(ctx, x)
@@ -290,7 +290,7 @@ func (b *Service) processImportArtifact(ctx context.Context, x dataexchangemodel
 		return fmt.Errorf("decode Data Exchange import artifact metadata: %w", err)
 	}
 	invoke := func(handle func(context.Context, dataexchange.ImportArtifact) (dataexchange.ImportArtifactResult, error)) (dataexchange.ImportArtifactResult, error) {
-		source, err := b.store.Chunks(ctx, x.Scope.WorkspaceID, x.Job.JobID, "source")
+		source, err := b.store.Chunks(ctx, x.Scope.TenantID, x.Job.JobID, "source")
 		if err != nil {
 			return dataexchange.ImportArtifactResult{}, err
 		}
@@ -323,7 +323,7 @@ func (b *Service) processImportArtifact(ctx context.Context, x dataexchangemodel
 type importHandler func(context.Context, dataexchange.ImportBatch) (dataexchange.ImportBatchResult, error)
 
 func (b *Service) readImport(ctx context.Context, x dataexchangemodel.WorkItem, handle importHandler) (int, int, error) {
-	source, e := b.store.Chunks(ctx, x.Scope.WorkspaceID, x.Job.JobID, "source")
+	source, e := b.store.Chunks(ctx, x.Scope.TenantID, x.Job.JobID, "source")
 	if e != nil {
 		return 0, 0, e
 	}
@@ -447,7 +447,7 @@ func (b *Service) processExport(ctx context.Context, x dataexchangemodel.WorkIte
 		}
 		cursor = nextCursor
 	}
-	sha, size, e := b.store.ResultIdentity(ctx, x.Scope.WorkspaceID, x.Job.JobID)
+	sha, size, e := b.store.ResultIdentity(ctx, x.Scope.TenantID, x.Job.JobID)
 	if e != nil {
 		return e
 	}
@@ -498,7 +498,7 @@ func (b *Service) processExportArtifact(ctx context.Context, x dataexchangemodel
 	}
 	reader := bufio.NewReader(artifact.Content)
 	if offset > 0 {
-		committedSHA, committedSize, identityErr := b.store.ResultIdentity(ctx, x.Scope.WorkspaceID, x.Job.JobID)
+		committedSHA, committedSize, identityErr := b.store.ResultIdentity(ctx, x.Scope.TenantID, x.Job.JobID)
 		if identityErr != nil {
 			return identityErr
 		}
@@ -540,7 +540,7 @@ func (b *Service) processExportArtifact(ctx context.Context, x dataexchangemodel
 			}
 		}
 	}
-	sha, size, err := b.store.ResultIdentity(ctx, x.Scope.WorkspaceID, x.Job.JobID)
+	sha, size, err := b.store.ResultIdentity(ctx, x.Scope.TenantID, x.Job.JobID)
 	if err != nil {
 		return err
 	}
@@ -562,5 +562,5 @@ func (b *Service) processExportArtifact(ctx context.Context, x dataexchangemodel
 }
 
 func dataExchangeOutputArtifactID(x dataexchangemodel.WorkItem) (string, error) {
-	return entityid.Derive("art", "data-exchange.job-output", x.Scope.WorkspaceID, x.Job.JobID)
+	return entityid.Derive("art", "data-exchange.job-output", x.Scope.TenantID, x.Job.JobID)
 }

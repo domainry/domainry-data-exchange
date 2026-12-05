@@ -10,13 +10,13 @@ import (
 )
 
 func TestResolveJobAccessUsesOnlySameExactPermissionOwnerScope(t *testing.T) {
-	request := dataexchange.JobRequest{Scope: dataexchange.Scope{WorkspaceID: "workspace", ActorID: "manager"}, JobID: "job-1"}
+	request := dataexchange.JobRequest{Scope: dataexchange.Scope{TenantID: "tenant", ActorID: "manager"}, JobID: "job-1"}
 	ctx := authorizationContext(authorizationSubject(), dataexchange.ActionDataExchangeJobGet, identitysdk.DataScopeOwner, true, true)
 	access, err := ResolveJobAccess(ctx, request, dataexchange.ActionDataExchangeJobGet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if access.PermissionKey != dataexchange.ActionDataExchangeJobGet || access.WorkspaceID != "workspace" || access.OwnerActorID != "manager" {
+	if access.PermissionKey != dataexchange.ActionDataExchangeJobGet || access.TenantID != "tenant" || access.OwnerActorID != "manager" {
 		t.Fatalf("access=%+v", access)
 	}
 
@@ -69,7 +69,7 @@ func TestResolveJobAccessUsesOnlySameExactPermissionOwnerScope(t *testing.T) {
 }
 
 func TestResolveJobAccessRejectsMixedPrincipalIdentityTypes(t *testing.T) {
-	request := dataexchange.JobRequest{Scope: dataexchange.Scope{WorkspaceID: "workspace", ActorID: "user-1"}, JobID: "job-1"}
+	request := dataexchange.JobRequest{Scope: dataexchange.Scope{TenantID: "tenant", ActorID: "user-1"}, JobID: "job-1"}
 	for _, test := range []struct {
 		name   string
 		mutate func(*identitysdk.Principal)
@@ -80,12 +80,12 @@ func TestResolveJobAccessRejectsMixedPrincipalIdentityTypes(t *testing.T) {
 		{name: "bundle subject differs from requester", mutate: func(principal *identitysdk.Principal) {
 			principal.AccessBundle.Subject.SubjectID = "account-1"
 		}},
-		{name: "bundle workspace differs from principal", mutate: func(principal *identitysdk.Principal) {
-			principal.AccessBundle.Subject.WorkspaceID = "workspace-other"
+		{name: "bundle tenant differs from principal", mutate: func(principal *identitysdk.Principal) {
+			principal.AccessBundle.Subject.TenantID = "tenant-other"
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			ctx := authorizationContext(identitysdk.Subject{WorkspaceID: "workspace", SubjectID: "user-1"}, dataexchange.ActionDataExchangeJobGet, identitysdk.DataScopeOwner, true, true)
+			ctx := authorizationContext(identitysdk.Subject{TenantID: "tenant", SubjectID: "user-1"}, dataexchange.ActionDataExchangeJobGet, identitysdk.DataScopeOwner, true, true)
 			identity, _ := identitysdk.RequestIdentityFromContext(ctx)
 			test.mutate(&identity.Principal)
 			ctx = identitysdk.WithRequestIdentity(ctx, identity)
@@ -97,7 +97,7 @@ func TestResolveJobAccessRejectsMixedPrincipalIdentityTypes(t *testing.T) {
 }
 
 func authorizationSubject() identitysdk.Subject {
-	return identitysdk.Subject{WorkspaceID: "workspace", SubjectID: "manager"}
+	return identitysdk.Subject{TenantID: "tenant", SubjectID: "manager"}
 }
 
 func authorizationContext(subject identitysdk.Subject, permission string, scope identitysdk.DataScope, functionGrant, dataPolicy bool) context.Context {
@@ -114,6 +114,6 @@ func authorizationContext(subject identitysdk.Subject, permission string, scope 
 		bundle.DataPolicies = []identitysdk.DataPolicy{{Key: "data-" + permission + "-0", Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow, DataScopes: []identitysdk.DataScope{scope}, Predicate: predicate}}
 	}
 	return identitysdk.WithRequestIdentity(context.Background(), identitysdk.RequestIdentity{Principal: identitysdk.Principal{
-		Known: true, WorkspaceID: string(subject.WorkspaceID), UserID: string(subject.SubjectID), AccessBundle: bundle,
+		Known: true, TenantID: string(subject.TenantID), UserID: string(subject.SubjectID), AccessBundle: bundle,
 	}})
 }

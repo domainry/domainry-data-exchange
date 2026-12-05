@@ -119,7 +119,7 @@ func TestProviderRoutesTraceDetailOnlyToDataExchangeSource(t *testing.T) {
 		ContentReference: "job:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		SpanKind:         "data_exchange", OperationKey: "data_exchange.job.process", Attempt: &attempt,
 	}
-	principal := monitoringcontract.TraceDetailPrincipal{WorkspaceID: "workspace-a", SubjectID: "operator", RequestID: "0123456789abcdef0123456789abcdef"}
+	principal := monitoringcontract.TraceDetailPrincipal{TenantID: "tenant-a", SubjectID: "operator", RequestID: "0123456789abcdef0123456789abcdef"}
 	detail, err := provider.ResolveTraceDetail(t.Context(), request, principal)
 	if err != nil || detail.OwnerExecutionID != request.OwnerExecutionID {
 		t.Fatalf("detail=%+v err=%v", detail, err)

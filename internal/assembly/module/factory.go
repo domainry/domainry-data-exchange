@@ -55,7 +55,7 @@ func (*Factory) OpenModule(ctx context.Context, application dataexchange.Applica
 		return nil, fmt.Errorf("open Data Exchange Worker Scope persistence: %w", err)
 	}
 	workerOwner := application.RuntimeID + ":" + application.ApplicationID
-	store, err := persistence.NewStore(host.Database(), engine, host.Migrations().Schema(), artifacts, host.WorkspaceContext, workerOwner)
+	store, err := persistence.NewStore(host.Database(), engine, host.Migrations().Schema(), artifacts, host.TenantContext, workerOwner)
 	if err != nil {
 		return nil, err
 	}

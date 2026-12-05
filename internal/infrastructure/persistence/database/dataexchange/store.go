@@ -37,14 +37,14 @@ type Store struct {
 	renderer              ormdialect.Renderer
 	artifacts             sharedartifact.Store
 	workerScopes          *sharedworkerscope.Store
-	workspaceContext      func(context.Context, string, string) context.Context
+	tenantContext         func(context.Context, string, string) context.Context
 	monitoringWorkerOwner string
 	subjectLifecycle      atomic.Bool
 }
 
 var _ dataexchangerepository.JobRepository = (*Store)(nil)
 
-func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifacts sharedartifact.Store, workspaceContext func(context.Context, string, string) context.Context, monitoringWorkerOwner string) (*Store, error) {
+func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifacts sharedartifact.Store, tenantContext func(context.Context, string, string) context.Context, monitoringWorkerOwner string) (*Store, error) {
 	if engine == nil {
 		return nil, fmt.Errorf("Data Exchange database engine is required")
 	}
@@ -56,11 +56,11 @@ func NewStore(db *sql.DB, engine persistenceengine.Engine, schema string, artifa
 	if workerOwner == "" {
 		return nil, fmt.Errorf("Data Exchange monitoring worker owner is required")
 	}
-	return &Store{db: db, engine: engine, renderer: renderer, artifacts: artifacts, workerScopes: sharedworkerscope.NewStore(db, renderer), workspaceContext: workspaceContext, monitoringWorkerOwner: workerOwner}, nil
+	return &Store{db: db, engine: engine, renderer: renderer, artifacts: artifacts, workerScopes: sharedworkerscope.NewStore(db, renderer), tenantContext: tenantContext, monitoringWorkerOwner: workerOwner}, nil
 }
-func (s *Store) Scoped(ctx context.Context, workspace, actor string) context.Context {
-	if s.workspaceContext != nil {
-		return s.workspaceContext(ctx, workspace, actor)
+func (s *Store) Scoped(ctx context.Context, tenant, actor string) context.Context {
+	if s.tenantContext != nil {
+		return s.tenantContext(ctx, tenant, actor)
 	}
 	return ctx
 }
@@ -109,8 +109,8 @@ func execute(ctx context.Context, executor sqlExecer, statement statementBuilder
 	return executor.ExecContext(ctx, queryValue, args...)
 }
 
-func (s *Store) registerScope(ctx context.Context, executor sqlExecer, workspace string) error {
-	return s.workerScopes.Register(ctx, executor, sharedworkerscope.NewIdentity(dataExchangeWorkerScopeOwner, workspace), time.Now().UTC())
+func (s *Store) registerScope(ctx context.Context, executor sqlExecer, tenant string) error {
+	return s.workerScopes.Register(ctx, executor, sharedworkerscope.NewIdentity(dataExchangeWorkerScopeOwner, tenant), time.Now().UTC())
 }
 
 type importRequestPayload struct {
@@ -121,7 +121,7 @@ type importRequestPayload struct {
 }
 
 func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) (dataexchange.Job, bool, error) {
-	ctx = s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID)
+	ctx = s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID)
 	id, err := newJobID()
 	if err != nil {
 		return dataexchange.Job{}, false, err
@@ -154,8 +154,8 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 			_, _ = h.Write(part)
 			digest := sha256.Sum256(part)
 			insert := query.NewInsertBuilder(s.renderer, "_data_exchange_job_chunks").
-				Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
-				Values(r.Scope.WorkspaceID, stagingID, "source", chunks, part, hex.EncodeToString(digest[:]), len(part), time.Now().UTC().UnixMilli())
+				Columns("tenant_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
+				Values(r.Scope.TenantID, stagingID, "source", chunks, part, hex.EncodeToString(digest[:]), len(part), time.Now().UTC().UnixMilli())
 			if _, err = execute(ctx, tx, insert); err != nil {
 				return dataexchange.Job{}, false, err
 			}
@@ -176,7 +176,7 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 	requestHash := fingerprint([]byte(r.Provider), []byte(r.ObjectKey), payload, []byte(sourceHash))
 	var existingHash string
 	lookup, lookupArgs, buildErr := query.NewSelectBuilder(s.renderer, "_data_exchange_jobs").Columns("request_sha256").Where(query.And(
-		query.Equal("workspace_id", r.Scope.WorkspaceID), query.Equal("provider", r.Provider), query.Equal("operation", "import"),
+		query.Equal("tenant_id", r.Scope.TenantID), query.Equal("provider", r.Provider), query.Equal("operation", "import"),
 		query.Equal("actor_id", r.Scope.ActorID),
 		query.Equal("object_key", r.ObjectKey), query.Equal("idempotency_key", r.IdempotencyKey),
 	)).Build()
@@ -204,8 +204,8 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 		return dataexchange.Job{}, false, err
 	}
 	insertJob := query.NewInsertBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "source_sha256", "source_bytes", "source_chunks", "actor_id", "role_key", "created_at", "updated_at").
-		Values(id, r.Scope.WorkspaceID, r.Provider, "import", r.ObjectKey, r.IdempotencyKey, requestHash, payload, traceContext, "queued", sourceHash, total, chunks, r.Scope.ActorID, r.Scope.RoleKey, now.UnixMilli(), now.UnixMilli())
+		Columns("job_id", "tenant_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "source_sha256", "source_bytes", "source_chunks", "actor_id", "role_key", "created_at", "updated_at").
+		Values(id, r.Scope.TenantID, r.Provider, "import", r.ObjectKey, r.IdempotencyKey, requestHash, payload, traceContext, "queued", sourceHash, total, chunks, r.Scope.ActorID, r.Scope.RoleKey, now.UnixMilli(), now.UnixMilli())
 	if _, err = execute(ctx, tx, insertJob); err != nil {
 		_ = tx.Rollback()
 		if existing, ok := s.lookupIdempotent(ctx, r.Scope, r.Provider, "import", r.ObjectKey, r.IdempotencyKey); ok {
@@ -218,12 +218,12 @@ func (s *Store) SubmitImport(ctx context.Context, r dataexchange.ImportRequest) 
 		return dataexchange.Job{}, false, err
 	}
 	move := query.NewUpdateBuilder(s.renderer, "_data_exchange_job_chunks").Set("job_id", id).Where(query.And(
-		query.Equal("workspace_id", r.Scope.WorkspaceID), query.Equal("job_id", stagingID), query.Equal("direction", "source"),
+		query.Equal("tenant_id", r.Scope.TenantID), query.Equal("job_id", stagingID), query.Equal("direction", "source"),
 	))
 	if _, err = execute(ctx, tx, move); err != nil {
 		return dataexchange.Job{}, false, err
 	}
-	if err = s.registerScope(ctx, tx, r.Scope.WorkspaceID); err != nil {
+	if err = s.registerScope(ctx, tx, r.Scope.TenantID); err != nil {
 		return dataexchange.Job{}, false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -247,7 +247,7 @@ func (s *Store) requestHash(ctx context.Context, id string) (string, error) {
 }
 
 func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) (dataexchange.Job, bool, error) {
-	ctx = s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID)
+	ctx = s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID)
 	id, idErr := newJobID()
 	if idErr != nil {
 		return dataexchange.Job{}, false, idErr
@@ -271,8 +271,8 @@ func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) 
 		return dataexchange.Job{}, false, err
 	}
 	insertJob := query.NewInsertBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("job_id", "workspace_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "artifact_id", "actor_id", "role_key", "reference_id", "created_at", "updated_at").
-		Values(id, r.Scope.WorkspaceID, r.Provider, "export", r.ObjectKey, r.IdempotencyKey, hash, payload, traceContext, "queued", "", r.Scope.ActorID, r.Scope.RoleKey, strings.TrimSpace(r.ReferenceID), now.UnixMilli(), now.UnixMilli())
+		Columns("job_id", "tenant_id", "provider", "operation", "object_key", "idempotency_key", "request_sha256", "request_payload", "trace_context", "status", "artifact_id", "actor_id", "role_key", "reference_id", "created_at", "updated_at").
+		Values(id, r.Scope.TenantID, r.Provider, "export", r.ObjectKey, r.IdempotencyKey, hash, payload, traceContext, "queued", "", r.Scope.ActorID, r.Scope.RoleKey, strings.TrimSpace(r.ReferenceID), now.UnixMilli(), now.UnixMilli())
 	_, err := execute(ctx, tx, insertJob)
 	if err != nil {
 		_ = tx.Rollback()
@@ -285,7 +285,7 @@ func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) 
 		}
 		return dataexchange.Job{}, false, err
 	}
-	if err = s.registerScope(ctx, tx, r.Scope.WorkspaceID); err != nil {
+	if err = s.registerScope(ctx, tx, r.Scope.TenantID); err != nil {
 		return dataexchange.Job{}, false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -300,13 +300,13 @@ func (s *Store) SubmitExport(ctx context.Context, r dataexchange.ExportRequest) 
 
 type scanner interface{ Scan(...any) error }
 
-var jobColumns = []string{"id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "artifact_id", "error_code", "created_at", "updated_at", "workspace_id", "object_key", "actor_id", "role_key", "reference_id", "request_payload"}
+var jobColumns = []string{"id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "artifact_id", "error_code", "created_at", "updated_at", "tenant_id", "object_key", "actor_id", "role_key", "reference_id", "request_payload"}
 
 func scanJob(row scanner) (dataexchange.Job, error) {
 	var j dataexchange.Job
 	var created, updated int64
 	var options []byte
-	err := row.Scan(&j.ID, &j.JobID, &j.Provider, &j.Operation, &j.Status, &j.Checkpoint, &j.Cursor, &j.Total, &j.ResultChunks, &j.ArtifactID, &j.ErrorCode, &created, &updated, &j.WorkspaceID, &j.ObjectKey, &j.ActorID, &j.RoleKey, &j.ReferenceID, &options)
+	err := row.Scan(&j.ID, &j.JobID, &j.Provider, &j.Operation, &j.Status, &j.Checkpoint, &j.Cursor, &j.Total, &j.ResultChunks, &j.ArtifactID, &j.ErrorCode, &created, &updated, &j.TenantID, &j.ObjectKey, &j.ActorID, &j.RoleKey, &j.ReferenceID, &options)
 	if err != nil {
 		return j, err
 	}
@@ -323,7 +323,7 @@ func scanJob(row scanner) (dataexchange.Job, error) {
 }
 func (s *Store) lookupIdempotent(ctx context.Context, scope dataexchange.Scope, provider, operation, objectKey, key string) (dataexchange.Job, bool) {
 	queryValue, args, err := query.NewSelectBuilder(s.renderer, "_data_exchange_jobs").Columns(jobColumns...).Where(query.And(
-		query.Equal("workspace_id", scope.WorkspaceID), query.Equal("provider", provider), query.Equal("operation", operation),
+		query.Equal("tenant_id", scope.TenantID), query.Equal("provider", provider), query.Equal("operation", operation),
 		query.Equal("actor_id", scope.ActorID),
 		query.Equal("object_key", objectKey), query.Equal("idempotency_key", key),
 	)).Build()
@@ -338,7 +338,7 @@ func (s *Store) Job(ctx context.Context, r dataexchange.JobRequest, access datae
 	if !jobAccessMatchesScope(r, access) {
 		return dataexchange.Job{}, dataexchange.ErrJobNotFound
 	}
-	ctx = s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID)
+	ctx = s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID)
 	queryValue, args, err := s.jobSelect(r, access, false).Build()
 	if err != nil {
 		return dataexchange.Job{}, err
@@ -352,7 +352,7 @@ func (s *Store) Job(ctx context.Context, r dataexchange.JobRequest, access datae
 
 func (s *Store) Jobs(ctx context.Context, r dataexchange.JobListRequest, access dataexchangemodel.JobAccess) ([]dataexchange.Job, error) {
 	access = access.Normalized()
-	if access.WorkspaceID == "" || access.OwnerActorID == "" || access.WorkspaceID != strings.TrimSpace(r.Scope.WorkspaceID) || access.OwnerActorID != strings.TrimSpace(r.Scope.ActorID) {
+	if access.TenantID == "" || access.OwnerActorID == "" || access.TenantID != strings.TrimSpace(r.Scope.TenantID) || access.OwnerActorID != strings.TrimSpace(r.Scope.ActorID) {
 		return nil, dataexchange.ErrJobNotFound
 	}
 	limit := r.Limit
@@ -369,12 +369,12 @@ func (s *Store) Jobs(ctx context.Context, r dataexchange.JobListRequest, access 
 	if status := strings.TrimSpace(r.Status); status != "" {
 		predicates = append(predicates, query.Equal("status", status))
 	}
-	statement, args, err := query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_jobs", access.WorkspaceID).
+	statement, args, err := query.NewTenantSelectBuilder(s.renderer, "_data_exchange_jobs", access.TenantID).
 		Columns(jobColumns...).Where(query.And(predicates...)).OrderBy(query.Descending("created_at"), query.Descending("id")).Limit(limit).Build()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID), statement, args...)
+	rows, err := s.db.QueryContext(s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID), statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +394,7 @@ func (s *Store) Cancel(ctx context.Context, r dataexchange.JobRequest, access da
 	if !jobAccessMatchesScope(r, access) {
 		return dataexchange.Job{}, dataexchange.ErrJobNotFound
 	}
-	ctx = s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID)
+	ctx = s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return dataexchange.Job{}, err
@@ -413,7 +413,7 @@ func (s *Store) Cancel(ctx context.Context, r dataexchange.JobRequest, access da
 		return dataexchange.Job{}, err
 	}
 	if selected.Status == "queued" || selected.Status == "running" {
-		update := query.NewWorkspaceUpdateBuilder(s.renderer, "_data_exchange_jobs", access.WorkspaceID).
+		update := query.NewTenantUpdateBuilder(s.renderer, "_data_exchange_jobs", access.TenantID).
 			Set("status", "cancelled").Set("updated_at", time.Now().UTC().UnixMilli()).
 			Where(query.And(jobCandidatePredicate(r, access, ""), query.In("status", "queued", "running")))
 		result, updateErr := execute(ctx, tx, update)
@@ -446,7 +446,7 @@ func (s *Store) Cancel(ctx context.Context, r dataexchange.JobRequest, access da
 }
 
 func (s *Store) jobSelect(r dataexchange.JobRequest, access dataexchangemodel.JobAccess, lock bool) *query.SelectBuilder {
-	selectBuilder := query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_jobs", access.WorkspaceID).
+	selectBuilder := query.NewTenantSelectBuilder(s.renderer, "_data_exchange_jobs", access.TenantID).
 		Columns(jobColumns...).Where(jobCandidatePredicate(r, access, ""))
 	if lock && s.engine.Capabilities().RowLock {
 		selectBuilder.ForUpdate()
@@ -469,8 +469,8 @@ func jobCandidatePredicate(r dataexchange.JobRequest, access dataexchangemodel.J
 }
 
 func jobAccessMatchesScope(r dataexchange.JobRequest, access dataexchangemodel.JobAccess) bool {
-	return access.WorkspaceID != "" && access.OwnerActorID != "" &&
-		access.WorkspaceID == strings.TrimSpace(r.Scope.WorkspaceID) && access.OwnerActorID == strings.TrimSpace(r.Scope.ActorID)
+	return access.TenantID != "" && access.OwnerActorID != "" &&
+		access.TenantID == strings.TrimSpace(r.Scope.TenantID) && access.OwnerActorID == strings.TrimSpace(r.Scope.ActorID)
 }
 
 func columnEqual(alias, column string, value any) query.Predicate {
@@ -481,12 +481,12 @@ func columnEqual(alias, column string, value any) query.Predicate {
 }
 
 func (s *Store) Claim(ctx context.Context, owner string, ttl time.Duration) (dataexchangemodel.WorkItem, bool, error) {
-	workspaces, err := s.workerScopes.ScopeKeys(ctx, nil, sharedworkerscope.ScopeQuery{Owner: dataExchangeWorkerScopeOwner, Order: sharedworkerscope.UpdatedAtAscending})
+	tenants, err := s.workerScopes.ScopeKeys(ctx, nil, sharedworkerscope.ScopeQuery{Owner: dataExchangeWorkerScopeOwner, Order: sharedworkerscope.UpdatedAtAscending})
 	if err != nil {
 		return dataexchangemodel.WorkItem{}, false, err
 	}
-	for _, workspace := range workspaces {
-		item, found, claimErr := s.claimWorkspace(s.Scoped(ctx, workspace, owner), workspace, owner, ttl, nil)
+	for _, tenant := range tenants {
+		item, found, claimErr := s.claimTenant(s.Scoped(ctx, tenant, owner), tenant, owner, ttl, nil)
 		if claimErr != nil {
 			return dataexchangemodel.WorkItem{}, false, claimErr
 		}
@@ -501,11 +501,11 @@ func (s *Store) ClaimJob(ctx context.Context, request dataexchange.JobRequest, o
 	if err := request.Validate(); err != nil {
 		return dataexchangemodel.WorkItem{}, false, err
 	}
-	workspace := strings.TrimSpace(request.Scope.WorkspaceID)
-	return s.claimWorkspace(s.Scoped(ctx, workspace, owner), workspace, owner, ttl, &request)
+	tenant := strings.TrimSpace(request.Scope.TenantID)
+	return s.claimTenant(s.Scoped(ctx, tenant, owner), tenant, owner, ttl, &request)
 }
 
-func (s *Store) claimWorkspace(ctx context.Context, workspace, owner string, ttl time.Duration, request *dataexchange.JobRequest) (dataexchangemodel.WorkItem, bool, error) {
+func (s *Store) claimTenant(ctx context.Context, tenant, owner string, ttl time.Duration, request *dataexchange.JobRequest) (dataexchangemodel.WorkItem, bool, error) {
 	var x dataexchangemodel.WorkItem
 	var created, updated int64
 	now := time.Now().UTC()
@@ -516,7 +516,7 @@ func (s *Store) claimWorkspace(ctx context.Context, workspace, owner string, ttl
 		readyQueued,
 		query.And(query.Equal("status", "running"), query.NotEqual("lease_expires_at", int64(0)), query.LessThan("lease_expires_at", now.UnixMilli())),
 	)
-	candidate := []query.Predicate{query.Equal("workspace_id", workspace), claimable}
+	candidate := []query.Predicate{query.Equal("tenant_id", tenant), claimable}
 	if request != nil {
 		candidate = append(candidate,
 			query.Equal("job_id", strings.TrimSpace(request.JobID)),
@@ -531,12 +531,12 @@ func (s *Store) claimWorkspace(ctx context.Context, workspace, owner string, ttl
 	}
 	claimCandidate := query.And(candidate...)
 	queryValue, args, buildErr := query.NewSelectBuilder(s.renderer, "_data_exchange_jobs").
-		Columns("id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "fencing_token", "artifact_id", "error_code", "created_at", "updated_at", "workspace_id", "actor_id", "role_key", "reference_id", "object_key", "request_payload", "trace_context", "attempt_count").
+		Columns("id", "job_id", "provider", "operation", "status", "checkpoint_value", "checkpoint_cursor", "total_value", "result_chunks", "fencing_token", "artifact_id", "error_code", "created_at", "updated_at", "tenant_id", "actor_id", "role_key", "reference_id", "object_key", "request_payload", "trace_context", "attempt_count").
 		Where(claimCandidate).OrderBy(query.Ascending("created_at")).Limit(1).Build()
 	if buildErr != nil {
 		return x, false, buildErr
 	}
-	err := s.db.QueryRowContext(ctx, queryValue, args...).Scan(&x.Job.ID, &x.Job.JobID, &x.Job.Provider, &x.Job.Operation, &x.Job.Status, &x.Job.Checkpoint, &x.Job.Cursor, &x.Job.Total, &x.Job.ResultChunks, &x.Job.FencingToken, &x.Job.ArtifactID, &x.Job.ErrorCode, &created, &updated, &x.Scope.WorkspaceID, &x.Scope.ActorID, &x.Scope.RoleKey, &x.Job.ReferenceID, &x.ObjectKey, &x.Payload, &x.TraceContext, &x.Attempts)
+	err := s.db.QueryRowContext(ctx, queryValue, args...).Scan(&x.Job.ID, &x.Job.JobID, &x.Job.Provider, &x.Job.Operation, &x.Job.Status, &x.Job.Checkpoint, &x.Job.Cursor, &x.Job.Total, &x.Job.ResultChunks, &x.Job.FencingToken, &x.Job.ArtifactID, &x.Job.ErrorCode, &created, &updated, &x.Scope.TenantID, &x.Scope.ActorID, &x.Scope.RoleKey, &x.Job.ReferenceID, &x.ObjectKey, &x.Payload, &x.TraceContext, &x.Attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, false, nil
 	}
@@ -592,10 +592,10 @@ func streamRows(rows *sql.Rows) (io.ReadCloser, error) {
 	}()
 	return pr, nil
 }
-func (s *Store) Chunks(ctx context.Context, workspace, job, direction string) (io.ReadCloser, error) {
-	ctx = s.Scoped(ctx, workspace, "data-exchange-worker")
+func (s *Store) Chunks(ctx context.Context, tenant, job, direction string) (io.ReadCloser, error) {
+	ctx = s.Scoped(ctx, tenant, "data-exchange-worker")
 	queryValue, args, e := query.NewSelectBuilder(s.renderer, "_data_exchange_job_chunks").Columns("content", "content_sha256").Where(query.And(
-		query.Equal("workspace_id", workspace), query.Equal("job_id", job), query.Equal("direction", direction),
+		query.Equal("tenant_id", tenant), query.Equal("job_id", job), query.Equal("direction", direction),
 	)).OrderBy(query.Ascending("sequence_no")).Build()
 	if e != nil {
 		return nil, e
@@ -606,8 +606,8 @@ func (s *Store) Chunks(ctx context.Context, workspace, job, direction string) (i
 	}
 	return streamRows(rows)
 }
-func (s *Store) ResultIdentity(ctx context.Context, workspace, job string) (string, int64, error) {
-	reader, err := s.Chunks(ctx, workspace, job, "result")
+func (s *Store) ResultIdentity(ctx context.Context, tenant, job string) (string, int64, error) {
+	reader, err := s.Chunks(ctx, tenant, job, "result")
 	if err != nil {
 		return "", 0, err
 	}
@@ -620,7 +620,7 @@ func (s *Store) ResultIdentity(ctx context.Context, workspace, job string) (stri
 	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 func (s *Store) CommitResultPage(ctx context.Context, x dataexchangemodel.WorkItem, seq int, content []byte, nextCursor string, checkpoint, total int) error {
-	ctx = s.Scoped(ctx, x.Scope.WorkspaceID, "data-exchange-worker")
+	ctx = s.Scoped(ctx, x.Scope.TenantID, "data-exchange-worker")
 	d := sha256.Sum256(content)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -628,8 +628,8 @@ func (s *Store) CommitResultPage(ctx context.Context, x dataexchangemodel.WorkIt
 	}
 	defer tx.Rollback()
 	insert := query.NewInsertBuilder(s.renderer, "_data_exchange_job_chunks").
-		Columns("workspace_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
-		Values(x.Scope.WorkspaceID, x.Job.JobID, "result", seq, content, hex.EncodeToString(d[:]), len(content), time.Now().UTC().UnixMilli())
+		Columns("tenant_id", "job_id", "direction", "sequence_no", "content", "content_sha256", "content_bytes", "created_at").
+		Values(x.Scope.TenantID, x.Job.JobID, "result", seq, content, hex.EncodeToString(d[:]), len(content), time.Now().UTC().UnixMilli())
 	if _, err = execute(ctx, tx, insert); err != nil {
 		return err
 	}
@@ -665,7 +665,7 @@ func fencedJob(x dataexchangemodel.WorkItem) query.Predicate {
 }
 
 func (s *Store) Complete(ctx context.Context, x dataexchangemodel.WorkItem, a *dataexchangemodel.ArtifactRecord) error {
-	ctx = s.Scoped(ctx, x.Scope.WorkspaceID, "data-exchange-worker")
+	ctx = s.Scoped(ctx, x.Scope.TenantID, "data-exchange-worker")
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -714,14 +714,14 @@ func dataExchangeArtifact(x dataexchangemodel.WorkItem, value dataexchangemodel.
 		return sharedartifact.Artifact{}, sharedartifact.Binding{}, err
 	}
 	return sharedartifact.Artifact{
-		ArtifactID: value.ArtifactID, WorkspaceID: x.Scope.WorkspaceID, Owner: sharedartifact.OwnerDataExchange, Kind: "output",
+		ArtifactID: value.ArtifactID, TenantID: x.Scope.TenantID, Owner: sharedartifact.OwnerDataExchange, Kind: "output",
 		IdempotencyKey: "job:" + x.Job.JobID + ":output", CreatedBy: "data-exchange-worker",
 		Filename: value.Filename, MediaType: value.ContentType, ContentSHA256: value.SHA256, SizeBytes: value.Size,
-		StorageReference: "data-exchange-job-chunks:" + x.Scope.WorkspaceID + ":" + x.Job.JobID + ":result",
+		StorageReference: "data-exchange-job-chunks:" + x.Scope.TenantID + ":" + x.Job.JobID + ":result",
 		Status:           sharedartifact.StatusAvailable, ExpiresAt: value.ExpiresAt, ScanStatus: sharedartifact.ScanNotRequired,
 		Metadata: metadata, CreatedAt: now, UpdatedAt: now,
 	}, sharedartifact.Binding{
-		WorkspaceID: x.Scope.WorkspaceID, ArtifactID: value.ArtifactID, Owner: sharedartifact.OwnerDataExchange,
+		TenantID: x.Scope.TenantID, ArtifactID: value.ArtifactID, Owner: sharedartifact.OwnerDataExchange,
 		Kind: sharedartifact.BindingJob, ResourceType: "data_exchange_job", ResourceID: x.Job.JobID,
 		Metadata: json.RawMessage(`{}`), CreatedAt: now,
 	}, nil
@@ -768,19 +768,19 @@ func (s *Store) Artifact(ctx context.Context, r dataexchange.JobRequest, access 
 	if !jobAccessMatchesScope(r, access) {
 		return dataexchange.Artifact{}, dataexchange.ErrJobNotFound
 	}
-	ctx = s.Scoped(ctx, r.Scope.WorkspaceID, r.Scope.ActorID)
+	ctx = s.Scoped(ctx, r.Scope.TenantID, r.Scope.ActorID)
 	job, err := s.Job(ctx, r, access)
 	if err != nil || job.Status != "completed" || strings.TrimSpace(job.ArtifactID) == "" {
 		return dataexchange.Artifact{}, dataexchange.ErrJobNotFound
 	}
-	stored, found, err := s.artifacts.ByID(ctx, access.WorkspaceID, job.ArtifactID)
+	stored, found, err := s.artifacts.ByID(ctx, access.TenantID, job.ArtifactID)
 	if err != nil {
 		return dataexchange.Artifact{}, err
 	}
 	if !found || stored.Owner != sharedartifact.OwnerDataExchange || stored.Kind != "output" {
 		return dataexchange.Artifact{}, dataexchange.ErrJobNotFound
 	}
-	bindings, err := s.artifacts.Bindings(ctx, access.WorkspaceID, stored.ArtifactID)
+	bindings, err := s.artifacts.Bindings(ctx, access.TenantID, stored.ArtifactID)
 	if err != nil {
 		return dataexchange.Artifact{}, err
 	}
@@ -805,7 +805,7 @@ func (s *Store) Artifact(ctx context.Context, r dataexchange.JobRequest, access 
 	if stored.Status != sharedartifact.StatusAvailable {
 		return dataexchange.Artifact{}, fmt.Errorf("%w: artifact is unavailable", dataexchange.ErrContentCorrupt)
 	}
-	content, err := s.Chunks(ctx, r.Scope.WorkspaceID, r.JobID, "result")
+	content, err := s.Chunks(ctx, r.Scope.TenantID, r.JobID, "result")
 	if err != nil {
 		return a, err
 	}

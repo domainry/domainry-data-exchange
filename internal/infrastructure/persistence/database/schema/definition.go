@@ -39,7 +39,7 @@ func SchemaMigrations(engine persistenceengine.Engine, schema string) ([]moduleh
 func jobsTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 	return ormschema.NewTableWithRequiredColumns(renderer, JobsTableName, physicalID()).Columns(
 		required("job_id", ormschema.TextKey(191)),
-		technicalKey("workspace_id"),
+		technicalKey("tenant_id"),
 		technicalKey("provider"),
 		technicalKey("operation"),
 		required("object_key", ormschema.TextKey(191)),
@@ -67,12 +67,12 @@ func jobsTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 		required("reference_id", ormschema.TextKey(191)).DefaultValue(""),
 		required("attempt_count", ormschema.Integer()).DefaultValue(0),
 		required("next_attempt_at", ormschema.BigInt()).DefaultValue(0),
-	).PrimaryKey("id").Unique("job_id").Unique("workspace_id", "provider", "operation", "object_key", "actor_id", "idempotency_key")
+	).PrimaryKey("id").Unique("job_id").Unique("tenant_id", "provider", "operation", "object_key", "actor_id", "idempotency_key")
 }
 
 func jobChunksTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 	return ormschema.NewTableWithRequiredColumns(renderer, JobChunksTableName, physicalID()).Columns(
-		required("workspace_id", ormschema.TextKey(191)),
+		required("tenant_id", ormschema.TextKey(191)),
 		required("job_id", ormschema.TextKey(191)),
 		required("direction", ormschema.TextKey(32)),
 		required("sequence_no", ormschema.Integer()),
@@ -80,21 +80,21 @@ func jobChunksTable(renderer ormschema.Renderer) *ormschema.TableBuilder {
 		required("content_sha256", ormschema.TextKey(64)),
 		required("content_bytes", ormschema.BigInt()).DefaultValue(0),
 		required("created_at", ormschema.BigInt()),
-	).PrimaryKey("id").Unique("workspace_id", "job_id", "direction", "sequence_no")
+	).PrimaryKey("id").Unique("tenant_id", "job_id", "direction", "sequence_no")
 }
 
 func SchemaOwnership() []schemaownership.Table {
 	return []schemaownership.Table{
 		{
-			Name: JobsTableName, Owner: MigrationOwner, Kind: schemaownership.KindEntity, WorkspaceScope: schemaownership.ScopeWorkspace,
+			Name: JobsTableName, Owner: MigrationOwner, Kind: schemaownership.KindEntity, TenantScope: schemaownership.ScopeTenant,
 			RetentionClass: schemaownership.RetentionUserErase, PrimaryKey: []string{"id"}, EntityIDColumn: "job_id", EntityIDPrefix: "dexjob", BusinessKey: []string{"job_id"},
-			BoundedQueryPath: "workspace plus job identity for point reads; actor-scoped history and worker claim paths enforce limits",
+			BoundedQueryPath: "tenant plus job identity for point reads; actor-scoped history and worker claim paths enforce limits",
 			DeletionPolicy:   "subject erasure redacts the durable job record, removes payload and personal references, and retains only non-personal execution history",
 		},
 		{
-			Name: JobChunksTableName, Owner: MigrationOwner, Kind: schemaownership.KindDependent, WorkspaceScope: schemaownership.ScopeWorkspace,
+			Name: JobChunksTableName, Owner: MigrationOwner, Kind: schemaownership.KindDependent, TenantScope: schemaownership.ScopeTenant,
 			RetentionClass: schemaownership.RetentionUserErase, PrimaryKey: []string{"id"},
-			BoundedQueryPath: "workspace, job and direction primary-key prefix; content is streamed in sequence order instead of materialized",
+			BoundedQueryPath: "tenant, job and direction primary-key prefix; content is streamed in sequence order instead of materialized",
 			DeletionPolicy:   "subject erasure physically deletes every source and result chunk for the subject's jobs; artifact expiry may make retained result content inaccessible",
 		},
 	}

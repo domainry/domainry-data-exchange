@@ -127,7 +127,7 @@ func remoteRequest(method, target string, permission string) *http.Request {
 	resource, action := permission[:separator], permission[separator+1:]
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion,
-		Subject:         identitysdk.Subject{WorkspaceID: "workspace", SubjectID: "actor"},
+		Subject:         identitysdk.Subject{TenantID: "tenant", SubjectID: "actor"},
 		FunctionGrants:  []identitysdk.FunctionGrant{{Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow}},
 		DataPolicies: []identitysdk.DataPolicy{{
 			Key: "data-" + permission + "-0", Resource: identitysdk.ResourceType(resource), Action: identitysdk.Action(action), Effect: identitysdk.EffectAllow,
@@ -135,7 +135,7 @@ func remoteRequest(method, target string, permission string) *http.Request {
 		}},
 	}
 	ctx := identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: identitysdk.Principal{
-		Known: true, WorkspaceID: "workspace", UserID: "actor", RoleKey: "member", AccessBundle: bundle,
+		Known: true, TenantID: "tenant", UserID: "actor", RoleKey: "member", AccessBundle: bundle,
 	}})
 	return request.WithContext(ctx)
 }
@@ -152,7 +152,7 @@ func remoteAdapter(t *testing.T, binding dataexchange.Binding) modulehttp.Adapte
 func TestSaaSSurfacePreservesRemoteSemanticsErrorsAndFileBoundary(t *testing.T) {
 	completed := dataexchange.Job{
 		JobID: "job-1", Provider: "records", Operation: "export", Status: "completed", ObjectKey: "contact",
-		WorkspaceID: "workspace", ActorID: "actor", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		TenantID: "tenant", ActorID: "actor", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	t.Run("transport download", func(t *testing.T) {
 		content := "remote-owned\n"
@@ -168,7 +168,7 @@ func TestSaaSSurfacePreservesRemoteSemanticsErrorsAndFileBoundary(t *testing.T) 
 		if response.Code != http.StatusOK || response.Body.String() != content || response.Header().Get("Content-Disposition") != "attachment; filename=remote.csv" {
 			t.Fatalf("status=%d headers=%v body=%q", response.Code, response.Header(), response.Body.String())
 		}
-		if !reflect.DeepEqual(transport.calls, []string{"job", "download"}) || transport.application.ApplicationID != "app" || transport.lastJobRequest.Provider != "records" || transport.lastJobRequest.Operation != "export" || transport.lastJobRequest.Scope.WorkspaceID != "workspace" {
+		if !reflect.DeepEqual(transport.calls, []string{"job", "download"}) || transport.application.ApplicationID != "app" || transport.lastJobRequest.Provider != "records" || transport.lastJobRequest.Operation != "export" || transport.lastJobRequest.Scope.TenantID != "tenant" {
 			t.Fatalf("calls=%v application=%+v request=%+v", transport.calls, transport.application, transport.lastJobRequest)
 		}
 	})
@@ -225,7 +225,7 @@ func TestSaaSSurfacePreservesRemoteSemanticsErrorsAndFileBoundary(t *testing.T) 
 
 func TestSaaSBindingForwardsTransferEnvelopesWithoutBuffering(t *testing.T) {
 	binding, transport := openSemanticBinding(t, semanticHost{exporter: pageExportProvider{}}, nil)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor", RoleKey: "member", RequestID: "request-1"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor", RoleKey: "member", RequestID: "request-1"}
 	source := strings.NewReader("id\n1\n")
 	importRequest := dataexchange.ImportRequest{
 		Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "import-1",

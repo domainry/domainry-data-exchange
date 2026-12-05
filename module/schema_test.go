@@ -53,7 +53,7 @@ func TestMySQLSchemaUsesIndexSafeIdentityColumns(t *testing.T) {
 			t.Fatalf("migration %s lacks index-safe keys", migration.ID)
 		}
 	}
-	if strings.Contains(migrations[0].SQL, "UNIQUE(workspace_id") {
+	if strings.Contains(migrations[0].SQL, "UNIQUE(tenant_id") {
 		t.Fatal("redundant oversized idempotency index remains")
 	}
 }

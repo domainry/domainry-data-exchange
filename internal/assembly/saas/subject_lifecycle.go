@@ -17,19 +17,19 @@ func (b *binding) subjectTransport() (saashost.SubjectLifecycleTransport, error)
 	}
 	return transport, nil
 }
-func (b *binding) PreviewSubject(ctx context.Context, workspace, subject string) (json.RawMessage, error) {
+func (b *binding) PreviewSubject(ctx context.Context, tenant, subject string) (json.RawMessage, error) {
 	transport, err := b.subjectTransport()
 	if err != nil {
 		return nil, err
 	}
-	return transport.PreviewSubject(ctx, b.application, workspace, subject)
+	return transport.PreviewSubject(ctx, b.application, tenant, subject)
 }
-func (b *binding) ExportSubject(ctx context.Context, workspace, subject string) (json.RawMessage, error) {
+func (b *binding) ExportSubject(ctx context.Context, tenant, subject string) (json.RawMessage, error) {
 	transport, err := b.subjectTransport()
 	if err != nil {
 		return nil, err
 	}
-	return transport.ExportSubject(ctx, b.application, workspace, subject)
+	return transport.ExportSubject(ctx, b.application, tenant, subject)
 }
 func (b *binding) PrepareSubjectErasure(ctx context.Context, request sdk.SubjectErasureRequest) (json.RawMessage, error) {
 	transport, err := b.subjectTransport()

@@ -77,7 +77,7 @@ func (r *ledgerMigrationRegistrar) ApplyOwnedMigrations(ctx context.Context, own
 	return nil
 }
 
-type scopedCall struct{ workspace, actor string }
+type scopedCall struct{ tenant, actor string }
 
 type integratedModuleHost struct {
 	db         *sql.DB
@@ -91,9 +91,9 @@ type integratedModuleHost struct {
 
 func (h *integratedModuleHost) Database() *sql.DB                         { return h.db }
 func (h *integratedModuleHost) Migrations() modulehost.MigrationRegistrar { return h.registrar }
-func (h *integratedModuleHost) WorkspaceContext(ctx context.Context, workspace, actor string) context.Context {
+func (h *integratedModuleHost) TenantContext(ctx context.Context, tenant, actor string) context.Context {
 	h.scopeMu.Lock()
-	h.scopeCalls = append(h.scopeCalls, scopedCall{workspace: workspace, actor: actor})
+	h.scopeCalls = append(h.scopeCalls, scopedCall{tenant: tenant, actor: actor})
 	h.scopeMu.Unlock()
 	return ctx
 }
@@ -156,7 +156,7 @@ func TestModuleBindingUsesHostDatabaseLedgerAndServesDurableWorkflow(t *testing.
 		t.Fatalf("host migration registrar calls=%d", host.registrar.calls)
 	}
 
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor", RoleKey: "member"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor", RoleKey: "member"}
 	importRequest := func() dataexchange.ImportRequest {
 		return dataexchange.ImportRequest{
 			Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "workflow-import",
@@ -195,9 +195,9 @@ func TestModuleBindingUsesHostDatabaseLedgerAndServesDurableWorkflow(t *testing.
 	var jobs, sourceChunks, resultChunks, artifacts int
 	for query, destination := range map[string]*int{
 		`SELECT COUNT(*) FROM _data_exchange_jobs`: &jobs,
-		`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE job_id = '` + importJob.JobID + `' AND direction='source'`:                                                                                                                                                  &sourceChunks,
-		`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE job_id = '` + exportJob.JobID + `' AND direction='result'`:                                                                                                                                                  &resultChunks,
-		`SELECT COUNT(*) FROM _artifacts a JOIN _artifact_bindings b ON b.workspace_id=a.workspace_id AND b.artifact_id=a.artifact_id WHERE b.owner='data_exchange' AND b.kind='job' AND b.resource_type='data_exchange_job' AND b.resource_id='` + exportJob.JobID + `'`: &artifacts,
+		`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE job_id = '` + importJob.JobID + `' AND direction='source'`:                                                                                                                                            &sourceChunks,
+		`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE job_id = '` + exportJob.JobID + `' AND direction='result'`:                                                                                                                                            &resultChunks,
+		`SELECT COUNT(*) FROM _artifacts a JOIN _artifact_bindings b ON b.tenant_id=a.tenant_id AND b.artifact_id=a.artifact_id WHERE b.owner='data_exchange' AND b.kind='job' AND b.resource_type='data_exchange_job' AND b.resource_id='` + exportJob.JobID + `'`: &artifacts,
 	} {
 		if err := host.db.QueryRow(query).Scan(destination); err != nil {
 			t.Fatal(err)
@@ -223,9 +223,9 @@ func TestModuleBindingUsesHostDatabaseLedgerAndServesDurableWorkflow(t *testing.
 	host.scopeMu.Lock()
 	scopeCalls := append([]scopedCall(nil), host.scopeCalls...)
 	host.scopeMu.Unlock()
-	if !slices.Contains(scopeCalls, scopedCall{workspace: scope.WorkspaceID, actor: scope.ActorID}) ||
-		!slices.Contains(scopeCalls, scopedCall{workspace: scope.WorkspaceID, actor: application.RuntimeID + ":" + application.ApplicationID}) {
-		t.Fatalf("host workspace context calls=%+v", scopeCalls)
+	if !slices.Contains(scopeCalls, scopedCall{tenant: scope.TenantID, actor: scope.ActorID}) ||
+		!slices.Contains(scopeCalls, scopedCall{tenant: scope.TenantID, actor: application.RuntimeID + ":" + application.ApplicationID}) {
+		t.Fatalf("host tenant context calls=%+v", scopeCalls)
 	}
 }
 
@@ -244,7 +244,7 @@ func (r *erroringReader) Read(buffer []byte) (int, error) {
 
 func TestStoreTransactionsRollbackStagedContentAndTerminalWrites(t *testing.T) {
 	binding, store, db := openTestBindingStore(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	_, _, err := binding.SubmitImport(t.Context(), dataexchange.ImportRequest{
 		Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "broken-source",
 		Source: &erroringReader{payload: []byte("id,name\n1,one\n")},
@@ -334,7 +334,7 @@ func TestWorkerRecoversPartialExportWithoutDuplicatingCommittedChunks(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "recover-once"})
 	if err != nil {
 		t.Fatal(err)

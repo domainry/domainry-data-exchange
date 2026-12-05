@@ -41,7 +41,7 @@ func TestMonitoringSnapshotReadsDurableJobAndArtifactFacts(t *testing.T) {
 	insertMonitoringJob(t, database, "failed", "", 3, now, now.Add(-4*time.Minute), now.Add(-time.Minute))
 	insertMonitoringJob(t, database, "completed", "", 0, now, now.Add(-2*time.Minute), now.Add(-time.Minute))
 	insertMonitoringJob(t, database, "cancelled", "", 0, now, now.Add(-time.Minute), now.Add(-time.Minute))
-	if _, err = database.Exec(`INSERT INTO _data_exchange_job_chunks (workspace_id,job_id,direction,sequence_no,content,content_sha256,content_bytes,created_at) VALUES (?,?,?,?,?,?,?,?)`, "workspace", "job-content", "result", 0, []byte("payload"), "sha", 7, now.UnixMilli()); err != nil {
+	if _, err = database.Exec(`INSERT INTO _data_exchange_job_chunks (tenant_id,job_id,direction,sequence_no,content,content_sha256,content_bytes,created_at) VALUES (?,?,?,?,?,?,?,?)`, "tenant", "job-content", "result", 0, []byte("payload"), "sha", 7, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -63,7 +63,7 @@ func insertMonitoringJob(t *testing.T, database *sql.DB, status, owner string, a
 	t.Helper()
 	monitoringRowSequence++
 	id := fmt.Sprintf("job-%d", monitoringRowSequence)
-	_, err := database.Exec(`INSERT INTO _data_exchange_jobs (job_id,workspace_id,provider,operation,object_key,idempotency_key,request_sha256,request_payload,status,lease_owner,lease_expires_at,actor_id,created_at,updated_at,attempt_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, "workspace", "records", "export", "record", id, "hash", `{}`, status, owner, leaseExpires.UnixMilli(), "actor", createdAt.UnixMilli(), updatedAt.UnixMilli(), attempts)
+	_, err := database.Exec(`INSERT INTO _data_exchange_jobs (job_id,tenant_id,provider,operation,object_key,idempotency_key,request_sha256,request_payload,status,lease_owner,lease_expires_at,actor_id,created_at,updated_at,attempt_count) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, "tenant", "records", "export", "record", id, "hash", `{}`, status, owner, leaseExpires.UnixMilli(), "actor", createdAt.UnixMilli(), updatedAt.UnixMilli(), attempts)
 	if err != nil {
 		t.Fatal(err)
 	}

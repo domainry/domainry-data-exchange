@@ -18,10 +18,10 @@ func ResolveJobAccess(ctx context.Context, request dataexchange.JobRequest, perm
 	if !ok || principal.AccessBundle == nil {
 		return model.JobAccess{}, jobPermissionDenied(permissionKey)
 	}
-	workspace, actor := strings.TrimSpace(request.Scope.WorkspaceID), strings.TrimSpace(request.Scope.ActorID)
-	subjectWorkspace := strings.TrimSpace(string(principal.AccessBundle.Subject.WorkspaceID))
+	tenant, actor := strings.TrimSpace(request.Scope.TenantID), strings.TrimSpace(request.Scope.ActorID)
+	subjectTenant := strings.TrimSpace(string(principal.AccessBundle.Subject.TenantID))
 	subjectID := strings.TrimSpace(string(principal.AccessBundle.Subject.SubjectID))
-	if workspace == "" || actor == "" || workspace != strings.TrimSpace(principal.WorkspaceID) || actor != strings.TrimSpace(principal.UserID) || workspace != subjectWorkspace || actor != subjectID {
+	if tenant == "" || actor == "" || tenant != strings.TrimSpace(principal.TenantID) || actor != strings.TrimSpace(principal.UserID) || tenant != subjectTenant || actor != subjectID {
 		return model.JobAccess{}, jobPermissionDenied(permissionKey)
 	}
 	permissionKey = strings.TrimSpace(permissionKey)
@@ -55,7 +55,7 @@ func ResolveJobAccess(ctx context.Context, request dataexchange.JobRequest, perm
 		}
 		return model.JobAccess{}, jobPermissionDenied(permissionKey)
 	}
-	return model.JobAccess{PermissionKey: permissionKey, WorkspaceID: workspace, OwnerActorID: subjectID}.Normalized(), nil
+	return model.JobAccess{PermissionKey: permissionKey, TenantID: tenant, OwnerActorID: subjectID}.Normalized(), nil
 }
 
 func isOwnerPredicate(predicate identitysdk.Predicate) bool {

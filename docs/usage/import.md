@@ -39,7 +39,7 @@ A customer CSV Artifact records its hash and byte/chunk identity before job exec
 
 ## Permissions and scope
 
-The importer needs exact import permission and a truthful target scope. A file cannot smuggle arbitrary Workspace or organization identifiers past Runtime authorization.
+The importer needs exact import permission and a truthful target scope. A file cannot smuggle arbitrary Tenant or organization identifiers past Runtime authorization.
 
 ## Boundaries
 

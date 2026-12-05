@@ -67,7 +67,7 @@ func probeJob(request dataexchange.JobRequest) dataexchange.Job {
 	}
 	return dataexchange.Job{
 		JobID: request.JobID, Provider: provider, Operation: "export", Status: status, ObjectKey: "contact",
-		WorkspaceID: request.Scope.WorkspaceID, ActorID: request.Scope.ActorID, Options: []byte("secret"), LeaseOwner: "worker-secret",
+		TenantID: request.Scope.TenantID, ActorID: request.Scope.ActorID, Options: []byte("secret"), LeaseOwner: "worker-secret",
 		CreatedAt: now, UpdatedAt: now,
 	}
 }
@@ -88,7 +88,7 @@ func requestWithPermissions(method, target string, permissions ...string) *http.
 	request := httptest.NewRequest(method, target, nil)
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion,
-		Subject:         identitysdk.Subject{WorkspaceID: "workspace", SubjectID: "actor"},
+		Subject:         identitysdk.Subject{TenantID: "tenant", SubjectID: "actor"},
 	}
 	for _, permission := range permissions {
 		separator := strings.LastIndexByte(permission, '.')
@@ -103,7 +103,7 @@ func requestWithPermissions(method, target string, permissions ...string) *http.
 		})
 	}
 	ctx := identitysdk.WithRequestIdentity(request.Context(), identitysdk.RequestIdentity{Principal: identitysdk.Principal{
-		Known: true, WorkspaceID: "workspace", UserID: "actor", RoleKey: "member", AccessBundle: bundle,
+		Known: true, TenantID: "tenant", UserID: "actor", RoleKey: "member", AccessBundle: bundle,
 	}})
 	return request.WithContext(ctx)
 }
@@ -131,7 +131,7 @@ func TestSurfaceDeclaresAndServesSafeJobManagement(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if probe.last.Scope.WorkspaceID != "workspace" || probe.last.Scope.ActorID != "actor" || probe.last.Provider != "records" || probe.last.Operation != "export" {
+	if probe.last.Scope.TenantID != "tenant" || probe.last.Scope.ActorID != "actor" || probe.last.Provider != "records" || probe.last.Operation != "export" {
 		t.Fatalf("request=%+v", probe.last)
 	}
 	if body := response.Body.String(); strings.Contains(body, "secret") || strings.Contains(body, "options") || strings.Contains(body, "lease_owner") || strings.Contains(body, "actor_id") {

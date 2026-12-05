@@ -104,7 +104,7 @@ func (s *adapter) listJobs(response http.ResponseWriter, request *http.Request) 
 		limit = parsed
 	}
 	listRequest := dataexchange.JobListRequest{
-		Scope:    dataexchange.Scope{WorkspaceID: strings.TrimSpace(principal.WorkspaceID), ActorID: strings.TrimSpace(principal.UserID), RoleKey: strings.TrimSpace(principal.RoleKey), RequestID: requestcontext.RequestID(request.Context())},
+		Scope:    dataexchange.Scope{TenantID: strings.TrimSpace(principal.TenantID), ActorID: strings.TrimSpace(principal.UserID), RoleKey: strings.TrimSpace(principal.RoleKey), RequestID: requestcontext.RequestID(request.Context())},
 		Provider: strings.TrimSpace(request.URL.Query().Get("provider")), Operation: strings.TrimSpace(request.URL.Query().Get("operation")), Status: strings.TrimSpace(request.URL.Query().Get("status")), Limit: limit,
 	}
 	if err := listRequest.Validate(); err != nil {
@@ -313,7 +313,7 @@ func httpJobRequest(response http.ResponseWriter, request *http.Request, permiss
 	}
 	jobRequest := dataexchange.JobRequest{
 		Scope: dataexchange.Scope{
-			WorkspaceID: strings.TrimSpace(principal.WorkspaceID), ActorID: strings.TrimSpace(principal.UserID), RoleKey: strings.TrimSpace(principal.RoleKey), RequestID: requestcontext.RequestID(request.Context()),
+			TenantID: strings.TrimSpace(principal.TenantID), ActorID: strings.TrimSpace(principal.UserID), RoleKey: strings.TrimSpace(principal.RoleKey), RequestID: requestcontext.RequestID(request.Context()),
 		},
 		JobID: strings.TrimSpace(request.PathValue("jobID")), Provider: strings.TrimSpace(request.URL.Query().Get("provider")), Operation: strings.TrimSpace(request.URL.Query().Get("operation")),
 	}

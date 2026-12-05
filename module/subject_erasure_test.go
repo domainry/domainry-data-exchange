@@ -17,8 +17,8 @@ import (
 func bindSharedSubjectLifecycle(t *testing.T, binding interface{ BindSubjectLifecyclePersistence() error }, db *sql.DB) {
 	t.Helper()
 	for _, statement := range []string{
-		`CREATE TABLE _subject_requests (id TEXT NOT NULL, workspace_id TEXT NOT NULL, request_type TEXT NOT NULL, kind TEXT NOT NULL, resolved_identity TEXT NOT NULL, PRIMARY KEY(workspace_id,id))`,
-		`CREATE TABLE _subject_steps (workspace_id TEXT NOT NULL, request_id TEXT NOT NULL, owner TEXT NOT NULL, operation TEXT NOT NULL, payload_json TEXT NOT NULL, completed_at BIGINT NOT NULL, PRIMARY KEY(workspace_id,request_id,owner,operation))`,
+		`CREATE TABLE _subject_requests (id TEXT NOT NULL, tenant_id TEXT NOT NULL, request_type TEXT NOT NULL, kind TEXT NOT NULL, resolved_identity TEXT NOT NULL, PRIMARY KEY(tenant_id,id))`,
+		`CREATE TABLE _subject_steps (tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, owner TEXT NOT NULL, operation TEXT NOT NULL, payload_json TEXT NOT NULL, completed_at BIGINT NOT NULL, PRIMARY KEY(tenant_id,request_id,owner,operation))`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -29,20 +29,20 @@ func bindSharedSubjectLifecycle(t *testing.T, binding interface{ BindSubjectLife
 	}
 }
 
-func beginSharedSubjectErasure(t *testing.T, db *sql.DB, workspace, subject, request string) {
+func beginSharedSubjectErasure(t *testing.T, db *sql.DB, tenant, subject, request string) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO _subject_requests(id,workspace_id,request_type,kind,resolved_identity) VALUES(?,?,'subject_request','erase',?)`, request, workspace, subject); err != nil {
+	if _, err := db.Exec(`INSERT INTO _subject_requests(id,tenant_id,request_type,kind,resolved_identity) VALUES(?,?,'subject_request','erase',?)`, request, tenant, subject); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO _subject_steps(workspace_id,request_id,owner,operation,payload_json,completed_at) VALUES(?,?,'lifecycle','erase_fence','{}',?)`, workspace, request, time.Now().UTC().UnixMilli()); err != nil {
+	if _, err := db.Exec(`INSERT INTO _subject_steps(tenant_id,request_id,owner,operation,payload_json,completed_at) VALUES(?,?,'lifecycle','erase_fence','{}',?)`, tenant, request, time.Now().UTC().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestSubjectErasureFailsClosedUntilSharedLifecyclePersistenceIsBound(t *testing.T) {
 	binding, _, _, _ := openArtifactTestBindingStore(t)
-	ctx := requestcontext.WithWorkspaceID(t.Context(), "workspace")
-	request := sdk.SubjectErasureRequest{WorkspaceID: "workspace", SubjectID: "alice", RequestID: "erase-alice"}
+	ctx := requestcontext.WithTenantID(t.Context(), "tenant")
+	request := sdk.SubjectErasureRequest{TenantID: "tenant", SubjectID: "alice", RequestID: "erase-alice"}
 	if _, err := binding.SubjectLifecycle().PrepareSubjectErasure(ctx, request); err == nil || !strings.Contains(err.Error(), "not bound") {
 		t.Fatalf("unbound shared Lifecycle persistence error=%v", err)
 	}
@@ -52,9 +52,9 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 	binding, store, db, provider := openArtifactTestBindingStore(t)
 	bindSharedSubjectLifecycle(t, binding, db)
 	provider.content = []byte(`{"email":"PRIVATE@example.test"}`)
-	owner := sdk.Scope{WorkspaceID: "workspace", ActorID: "alice"}
-	peer := sdk.Scope{WorkspaceID: "workspace", ActorID: "bob"}
-	foreign := sdk.Scope{WorkspaceID: "other-workspace", ActorID: "alice"}
+	owner := sdk.Scope{TenantID: "tenant", ActorID: "alice"}
+	peer := sdk.Scope{TenantID: "tenant", ActorID: "bob"}
+	foreign := sdk.Scope{TenantID: "other-tenant", ActorID: "alice"}
 	jobs := []sdk.Job{}
 	for _, scope := range []sdk.Scope{owner, peer, foreign} {
 		job, _, err := binding.SubmitExport(t.Context(), sdk.ExportRequest{Scope: scope, Provider: "identity", ObjectKey: "user", IdempotencyKey: "PRIVATE@example.test", Options: []byte(`{"email":"PRIVATE@example.test"}`)})
@@ -62,7 +62,7 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		jobs = append(jobs, job)
-		if job.ActorID != scope.ActorID || job.WorkspaceID != scope.WorkspaceID {
+		if job.ActorID != scope.ActorID || job.TenantID != scope.TenantID {
 			t.Fatalf("submission returned another subject's job: %#v", job)
 		}
 		x, claimed, err := store.Claim(t.Context(), "worker", time.Minute)
@@ -77,23 +77,23 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	system := requestcontext.WithWorkspaceID(t.Context(), owner.WorkspaceID)
+	system := requestcontext.WithTenantID(t.Context(), owner.TenantID)
 	subjects := binding.SubjectLifecycle()
-	request := sdk.SubjectErasureRequest{WorkspaceID: owner.WorkspaceID, SubjectID: owner.ActorID, RequestID: "erase-alice"}
+	request := sdk.SubjectErasureRequest{TenantID: owner.TenantID, SubjectID: owner.ActorID, RequestID: "erase-alice"}
 	if _, err = subjects.PrepareSubjectErasure(t.Context(), request); err == nil {
 		t.Fatal("unscoped erasure accepted")
 	}
 	wrong := request
-	wrong.WorkspaceID = foreign.WorkspaceID
+	wrong.TenantID = foreign.TenantID
 	if _, err = subjects.PrepareSubjectErasure(system, wrong); err == nil {
-		t.Fatal("cross-workspace erasure accepted")
+		t.Fatal("cross-tenant erasure accepted")
 	}
 	held := request
 	held.LegalHolds = json.RawMessage(`[{"id":"hold"}]`)
 	if _, err = subjects.PrepareSubjectErasure(system, held); err == nil {
 		t.Fatal("legal hold ignored")
 	}
-	beginSharedSubjectErasure(t, db, owner.WorkspaceID, owner.ActorID, request.RequestID)
+	beginSharedSubjectErasure(t, db, owner.TenantID, owner.ActorID, request.RequestID)
 	plan, err := subjects.PrepareSubjectErasure(system, request)
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 		t.Fatalf("shared result-step replay changed: %s %v", second, err)
 	}
 	var sharedSteps int
-	if err = db.QueryRow(`SELECT COUNT(*) FROM _subject_steps WHERE workspace_id=? AND request_id=? AND owner='data_exchange'`, request.WorkspaceID, request.RequestID).Scan(&sharedSteps); err != nil || sharedSteps != 2 {
+	if err = db.QueryRow(`SELECT COUNT(*) FROM _subject_steps WHERE tenant_id=? AND request_id=? AND owner='data_exchange'`, request.TenantID, request.RequestID).Scan(&sharedSteps); err != nil || sharedSteps != 2 {
 		t.Fatalf("shared subject steps=%d err=%v", sharedSteps, err)
 	}
 	for _, retired := range []string{"_data_exchange_subject_erasure_fences", "_data_exchange_subject_erasure_receipts"} {
@@ -159,15 +159,15 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 	}
 	for _, job := range []sdk.Job{jobs[0], importJob} {
 		var count int
-		if err = db.QueryRow(`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE workspace_id=? AND job_id=?`, owner.WorkspaceID, job.JobID).Scan(&count); err != nil || count != 0 {
+		if err = db.QueryRow(`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE tenant_id=? AND job_id=?`, owner.TenantID, job.JobID).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("chunks remain=%d err=%v", count, err)
 		}
-		if err = db.QueryRow(`SELECT COUNT(*) FROM _artifacts a JOIN _artifact_bindings b ON b.workspace_id=a.workspace_id AND b.artifact_id=a.artifact_id WHERE b.workspace_id=? AND b.owner='data_exchange' AND b.kind='job' AND b.resource_type='data_exchange_job' AND b.resource_id=? AND a.status<>'deleted'`, owner.WorkspaceID, job.JobID).Scan(&count); err != nil || count != 0 {
+		if err = db.QueryRow(`SELECT COUNT(*) FROM _artifacts a JOIN _artifact_bindings b ON b.tenant_id=a.tenant_id AND b.artifact_id=a.artifact_id WHERE b.tenant_id=? AND b.owner='data_exchange' AND b.kind='job' AND b.resource_type='data_exchange_job' AND b.resource_id=? AND a.status<>'deleted'`, owner.TenantID, job.JobID).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("active shared artifact remains=%d err=%v", count, err)
 		}
 		var payload []byte
 		var key, code, status string
-		if err = db.QueryRow(`SELECT request_payload,idempotency_key,error_code,status FROM _data_exchange_jobs WHERE workspace_id=? AND id=?`, owner.WorkspaceID, job.ID).Scan(&payload, &key, &code, &status); err != nil {
+		if err = db.QueryRow(`SELECT request_payload,idempotency_key,error_code,status FROM _data_exchange_jobs WHERE tenant_id=? AND id=?`, owner.TenantID, job.ID).Scan(&payload, &key, &code, &status); err != nil {
 			t.Fatal(err)
 		}
 		if len(payload) != 0 || strings.Contains(key, "PRIVATE") || code != "subject_erased" || status != "cancelled" {
@@ -193,7 +193,7 @@ func TestSubjectErasureDeletesDurableContentWithRollbackAndRetry(t *testing.T) {
 func TestSubjectErasureBlocksRunningJobAndFencesStaleWorker(t *testing.T) {
 	binding, store, db, _ := openArtifactTestBindingStore(t)
 	bindSharedSubjectLifecycle(t, binding, db)
-	scope := sdk.Scope{WorkspaceID: "workspace", ActorID: "alice"}
+	scope := sdk.Scope{TenantID: "tenant", ActorID: "alice"}
 	job, _, err := binding.SubmitExport(t.Context(), sdk.ExportRequest{Scope: scope, Provider: "identity", ObjectKey: "user", IdempotencyKey: "running"})
 	if err != nil {
 		t.Fatal(err)
@@ -202,10 +202,10 @@ func TestSubjectErasureBlocksRunningJobAndFencesStaleWorker(t *testing.T) {
 	if err != nil || !claimed {
 		t.Fatalf("claim=%v err=%v", claimed, err)
 	}
-	system := requestcontext.WithWorkspaceID(t.Context(), scope.WorkspaceID)
+	system := requestcontext.WithTenantID(t.Context(), scope.TenantID)
 	subjects := binding.SubjectLifecycle()
-	request := sdk.SubjectErasureRequest{WorkspaceID: scope.WorkspaceID, SubjectID: scope.ActorID, RequestID: "erase-running"}
-	beginSharedSubjectErasure(t, db, scope.WorkspaceID, scope.ActorID, request.RequestID)
+	request := sdk.SubjectErasureRequest{TenantID: scope.TenantID, SubjectID: scope.ActorID, RequestID: "erase-running"}
+	beginSharedSubjectErasure(t, db, scope.TenantID, scope.ActorID, request.RequestID)
 	if _, err = subjects.PrepareSubjectErasure(system, request); err == nil {
 		t.Fatal("running job ignored")
 	}
@@ -229,10 +229,10 @@ func TestSubjectErasureBlocksRunningJobAndFencesStaleWorker(t *testing.T) {
 		t.Fatal("stale worker retained lease")
 	}
 	var count int
-	if err = db.QueryRow(`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE workspace_id=? AND job_id=?`, scope.WorkspaceID, job.JobID).Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow(`SELECT COUNT(*) FROM _data_exchange_job_chunks WHERE tenant_id=? AND job_id=?`, scope.TenantID, job.JobID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("stale chunk write survived: %d %v", count, err)
 	}
-	if err = db.QueryRow(`SELECT COUNT(*) FROM _artifacts WHERE workspace_id=? AND id='stale-artifact'`, scope.WorkspaceID).Scan(&count); err != nil || count != 0 {
+	if err = db.QueryRow(`SELECT COUNT(*) FROM _artifacts WHERE tenant_id=? AND id='stale-artifact'`, scope.TenantID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("stale shared artifact write survived: %d %v", count, err)
 	}
 }

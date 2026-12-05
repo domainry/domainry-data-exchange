@@ -36,7 +36,7 @@ type dataExchangeTraceJob struct {
 }
 
 // DataExchangeTraceDetail resolves one safe Tempo selector against the
-// authenticated workspace. Raw chunks, lease state, fencing tokens and the
+// authenticated tenant. Raw chunks, lease state, fencing tokens and the
 // durable trace context never cross the Owner boundary.
 func (s *Store) DataExchangeTraceDetail(ctx context.Context, request monitoringcontract.TraceDetailRequest, principal monitoringcontract.TraceDetailPrincipal) (monitoringcontract.TraceDetail, error) {
 	if s == nil || s.db == nil {
@@ -52,7 +52,7 @@ func (s *Store) DataExchangeTraceDetail(ctx context.Context, request monitoringc
 		return monitoringcontract.TraceDetail{}, dataExchangeTraceDetailError(monitoringcontract.TraceDetailErrorNotFound, nil)
 	}
 
-	statement, args, err := query.NewWorkspaceSelectBuilder(s.renderer, "_data_exchange_jobs", principal.WorkspaceID).
+	statement, args, err := query.NewTenantSelectBuilder(s.renderer, "_data_exchange_jobs", principal.TenantID).
 		Columns(
 			"job_id", "provider", "operation", "object_key", "reference_id", "request_payload", "status",
 			"checkpoint_value", "total_value", "result_chunks", "source_sha256", "source_bytes", "source_chunks",
@@ -64,7 +64,7 @@ func (s *Store) DataExchangeTraceDetail(ctx context.Context, request monitoringc
 	}
 	var row dataExchangeTraceJob
 	var createdAt, updatedAt int64
-	err = s.db.QueryRowContext(s.Scoped(ctx, principal.WorkspaceID, principal.SubjectID), statement, args...).Scan(
+	err = s.db.QueryRowContext(s.Scoped(ctx, principal.TenantID, principal.SubjectID), statement, args...).Scan(
 		&row.JobID, &row.Provider, &row.Operation, &row.ObjectKey, &row.ReferenceID, &row.RequestPayload, &row.Status,
 		&row.Checkpoint, &row.Total, &row.ResultChunks, &row.SourceSHA256, &row.SourceBytes, &row.SourceChunks,
 		&row.ArtifactID, &row.ErrorCode, &row.Attempts, &createdAt, &updatedAt,

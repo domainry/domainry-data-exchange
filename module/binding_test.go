@@ -145,9 +145,9 @@ type testHost struct {
 	exports   map[string]modulehost.ExportProvider
 }
 
-func (h *testHost) Database() *sql.DB                                                 { return h.db }
-func (h *testHost) WorkspaceContext(ctx context.Context, _, _ string) context.Context { return ctx }
-func (h *testHost) Migrations() modulehost.MigrationRegistrar                         { return &testMigrations{db: h.db} }
+func (h *testHost) Database() *sql.DB                                              { return h.db }
+func (h *testHost) TenantContext(ctx context.Context, _, _ string) context.Context { return ctx }
+func (h *testHost) Migrations() modulehost.MigrationRegistrar                      { return &testMigrations{db: h.db} }
 func (h *testHost) ImportProvider(k string) (modulehost.ImportProvider, bool) {
 	p, ok := h.imports[k]
 	return p, ok
@@ -216,7 +216,7 @@ func openArtifactTestBindingStore(t *testing.T) (*exchange.Binding, *persistence
 		t.Fatal(err)
 	}
 	applyWorkerScopeMigrations(t, db, engine)
-	store, err := persistence.NewStore(db, engine, "", host.artifacts, host.WorkspaceContext, "runtime:app")
+	store, err := persistence.NewStore(db, engine, "", host.artifacts, host.TenantContext, "runtime:app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func openTestBindingStore(t *testing.T) (dataexchange.Binding, *persistence.Stor
 		t.Fatal(err)
 	}
 	applyWorkerScopeMigrations(t, db, engine)
-	store, err := persistence.NewStore(db, engine, "", h.artifacts, h.WorkspaceContext, "runtime:app")
+	store, err := persistence.NewStore(db, engine, "", h.artifacts, h.TenantContext, "runtime:app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func waitCompleted(t *testing.T, b dataexchange.Binding, scope dataexchange.Scop
 func jobAuthorizedContext(ctx context.Context, scope dataexchange.Scope, permissions ...string) context.Context {
 	bundle := &identitysdk.AccessBundle{
 		ContractVersion: identitysdk.CurrentPolicyBundleVersion,
-		Subject:         identitysdk.Subject{WorkspaceID: identitysdk.WorkspaceID(scope.WorkspaceID), SubjectID: identitysdk.SubjectID(scope.ActorID)},
+		Subject:         identitysdk.Subject{TenantID: identitysdk.TenantID(scope.TenantID), SubjectID: identitysdk.SubjectID(scope.ActorID)},
 	}
 	for _, permission := range permissions {
 		separator := strings.LastIndexByte(permission, '.')
@@ -298,13 +298,13 @@ func jobAuthorizedContext(ctx context.Context, scope dataexchange.Scope, permiss
 		})
 	}
 	return identitysdk.WithRequestIdentity(ctx, identitysdk.RequestIdentity{Principal: identitysdk.Principal{
-		Known: true, WorkspaceID: scope.WorkspaceID, UserID: scope.ActorID, RoleKey: scope.RoleKey, AccessBundle: bundle,
+		Known: true, TenantID: scope.TenantID, UserID: scope.ActorID, RoleKey: scope.RoleKey, AccessBundle: bundle,
 	}})
 }
 
 func TestModuleStreamsImportChunksAndRunsTwoPasses(t *testing.T) {
 	b, p, _ := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	large := strings.Repeat("x", (1<<20)+64)
 	job, replay, err := b.SubmitImport(context.Background(), dataexchange.ImportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "import-1", Source: strings.NewReader("id,name\n1," + large + "\n2,two\n"), MaxBytes: 2 << 20})
 	if err != nil || replay {
@@ -373,7 +373,7 @@ func TestModuleBindingExposesOwnedHTTPAdapter(t *testing.T) {
 
 func TestWorkerBatchSizeClaimsMultipleJobsPerPoll(t *testing.T) {
 	binding, _, _ := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	first, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "batch-size-first"})
 	if err != nil {
 		t.Fatal(err)
@@ -394,7 +394,7 @@ func TestWorkerBatchSizeClaimsMultipleJobsPerPoll(t *testing.T) {
 
 func TestModulePagedExportProducesDownloadableArtifact(t *testing.T) {
 	b, _, provider := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := b.SubmitExport(context.Background(), dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "export-1", ReferenceID: "audit-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -436,7 +436,7 @@ func TestModuleInlineExportMaterializesOnlyTheRequestedDurableJob(t *testing.T) 
 	if !ok {
 		t.Fatal("module binding does not expose inline export materialization")
 	}
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	first, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "inline-first"})
 	if err != nil {
 		t.Fatal(err)
@@ -487,7 +487,7 @@ func TestReportExportOwnerJobHTTPAuthorizationLifecycle(t *testing.T) {
 		t.Fatal("module binding did not expose its HTTP adapter")
 	}
 	adapter := httpProvider.HTTPAdapters()[0]
-	owner := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "director-user-id", RoleKey: "sales_director"}
+	owner := dataexchange.Scope{TenantID: "tenant", ActorID: "director-user-id", RoleKey: "sales_director"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: owner, Provider: "reports", ObjectKey: "lead", IdempotencyKey: "report-export-owner", ReferenceID: "audit-1",
 	})
@@ -526,7 +526,7 @@ func TestReportExportOwnerJobHTTPAuthorizationLifecycle(t *testing.T) {
 		t.Fatalf("owner download status=%d body=%q", response.Code, response.Body.String())
 	}
 
-	peer := dataexchange.Scope{WorkspaceID: owner.WorkspaceID, ActorID: "other-user-id", RoleKey: owner.RoleKey}
+	peer := dataexchange.Scope{TenantID: owner.TenantID, ActorID: "other-user-id", RoleKey: owner.RoleKey}
 	for _, endpoint := range []struct {
 		path, permission string
 	}{
@@ -564,7 +564,7 @@ func TestReportExportOwnerJobHTTPAuthorizationLifecycle(t *testing.T) {
 
 func TestModuleProcessesCanonicalImportArtifactWithoutCSVDecoding(t *testing.T) {
 	binding, provider, _ := openArtifactTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	content := `{"datasets":[{"name":"users"}]}`
 	job, replayed, err := binding.SubmitImport(t.Context(), dataexchange.ImportRequest{
 		Scope: scope, Provider: "identity", ObjectKey: "identity-portability", IdempotencyKey: "identity-import-1",
@@ -583,7 +583,7 @@ func TestModuleProcessesCanonicalImportArtifactWithoutCSVDecoding(t *testing.T) 
 
 func TestModulePersistsCanonicalExportArtifact(t *testing.T) {
 	binding, _, provider := openArtifactTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "identity", ObjectKey: "identity-portability", IdempotencyKey: "identity-export-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -612,7 +612,7 @@ func TestExpiredLeaseResumesCanonicalArtifactFromByteCursor(t *testing.T) {
 	binding, store, db, provider := openArtifactTestBindingStore(t)
 	const chunkSize = 8 << 20
 	provider.content = bytes.Repeat([]byte("identity-bundle-byte\n"), chunkSize/21+500)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "identity", ObjectKey: "identity-portability", IdempotencyKey: "resume-artifact"})
 	if err != nil {
 		t.Fatal(err)
@@ -655,7 +655,7 @@ func TestExpiredLeaseRejectsChangedCanonicalArtifactPrefix(t *testing.T) {
 	binding, store, db, provider := openArtifactTestBindingStore(t)
 	const chunkSize = 8 << 20
 	provider.content = bytes.Repeat([]byte("a"), chunkSize+64)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{Scope: scope, Provider: "identity", ObjectKey: "identity-portability", IdempotencyKey: "changed-artifact"})
 	if err != nil {
 		t.Fatal(err)
@@ -684,7 +684,7 @@ func TestExpiredLeaseRejectsChangedCanonicalArtifactPrefix(t *testing.T) {
 func TestModuleNeverAppliesRejectedImport(t *testing.T) {
 	b, p, _ := openTestBinding(t)
 	p.reject = true
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := b.SubmitImport(context.Background(), dataexchange.ImportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "rejected-import", Source: strings.NewReader("id,name\n1,one\n")})
 	if err != nil {
 		t.Fatal(err)
@@ -704,7 +704,7 @@ func TestModuleNeverAppliesRejectedImport(t *testing.T) {
 
 func TestJobRequestConstraintsApplyAtomicallyToQueryAndCancel(t *testing.T) {
 	binding, _, _ := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "ownership-constraint",
 	})
@@ -734,7 +734,7 @@ func TestArtifactDownloadRejectsExpiredAndCorruptContent(t *testing.T) {
 	completeExport := func(t *testing.T) (dataexchange.Binding, *sql.DB, dataexchange.Scope, string) {
 		t.Helper()
 		binding, _, db := openTestBindingStore(t)
-		scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+		scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 		job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 			Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: t.Name(),
 		})
@@ -798,7 +798,7 @@ func TestArtifactDownloadRejectsExpiredAndCorruptContent(t *testing.T) {
 func TestExpiredLeaseResumesExportFromAtomicCursor(t *testing.T) {
 	contract, store, db := openTestBindingStore(t)
 	b := contract.(*exchange.Binding)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	job, _, err := b.SubmitExport(context.Background(), dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "resume-export"})
 	if err != nil {
 		t.Fatal(err)
@@ -844,7 +844,7 @@ func TestExpiredLeaseResumesExportFromAtomicCursor(t *testing.T) {
 
 func TestImportIdempotencyVerifiesStreamFingerprint(t *testing.T) {
 	b, _, _ := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	request := func(source string) dataexchange.ImportRequest {
 		return dataexchange.ImportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "same-key", Filename: "contact.csv", ContentType: "text/csv", Source: strings.NewReader(source)}
 	}
@@ -863,7 +863,7 @@ func TestImportIdempotencyVerifiesStreamFingerprint(t *testing.T) {
 
 func TestExportIdempotencyRejectsChangedOwnerReference(t *testing.T) {
 	b, _, _ := openTestBinding(t)
-	scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
+	scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
 	request := dataexchange.ExportRequest{Scope: scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "same-export", ReferenceID: "audit-one"}
 	first, replayed, err := b.SubmitExport(t.Context(), request)
 	if err != nil || replayed {
@@ -879,11 +879,11 @@ func TestExportIdempotencyRejectsChangedOwnerReference(t *testing.T) {
 	}
 }
 
-func TestIdempotencyScopeDoesNotConflictAcrossWorkspaceObjectOrKey(t *testing.T) {
+func TestIdempotencyScopeDoesNotConflictAcrossTenantObjectOrKey(t *testing.T) {
 	t.Run("export", func(t *testing.T) {
 		binding, _, _ := openTestBinding(t)
 		baseline := dataexchange.ExportRequest{
-			Scope: dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}, Provider: "records",
+			Scope: dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}, Provider: "records",
 			ObjectKey: "contact", IdempotencyKey: "scope-key", ReferenceID: "audit-one",
 		}
 		first, replayed, err := binding.SubmitExport(t.Context(), baseline)
@@ -891,7 +891,7 @@ func TestIdempotencyScopeDoesNotConflictAcrossWorkspaceObjectOrKey(t *testing.T)
 			t.Fatalf("baseline job=%+v replayed=%v err=%v", first, replayed, err)
 		}
 		variants := []dataexchange.ExportRequest{
-			{Scope: dataexchange.Scope{WorkspaceID: "other-workspace", ActorID: "actor"}, Provider: "records", ObjectKey: "contact", IdempotencyKey: "scope-key", ReferenceID: "audit-two"},
+			{Scope: dataexchange.Scope{TenantID: "other-tenant", ActorID: "actor"}, Provider: "records", ObjectKey: "contact", IdempotencyKey: "scope-key", ReferenceID: "audit-two"},
 			{Scope: baseline.Scope, Provider: "records", ObjectKey: "account", IdempotencyKey: "scope-key", ReferenceID: "audit-three"},
 			{Scope: baseline.Scope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "other-key", ReferenceID: "audit-four"},
 		}
@@ -905,21 +905,21 @@ func TestIdempotencyScopeDoesNotConflictAcrossWorkspaceObjectOrKey(t *testing.T)
 
 	t.Run("import", func(t *testing.T) {
 		binding, _, _ := openTestBinding(t)
-		scope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "actor"}
-		request := func(workspace, objectKey, key, source string) dataexchange.ImportRequest {
+		scope := dataexchange.Scope{TenantID: "tenant", ActorID: "actor"}
+		request := func(tenant, objectKey, key, source string) dataexchange.ImportRequest {
 			return dataexchange.ImportRequest{
-				Scope: dataexchange.Scope{WorkspaceID: workspace, ActorID: scope.ActorID}, Provider: "records",
+				Scope: dataexchange.Scope{TenantID: tenant, ActorID: scope.ActorID}, Provider: "records",
 				ObjectKey: objectKey, IdempotencyKey: key, Filename: "contact.csv", ContentType: "text/csv", Source: strings.NewReader(source),
 			}
 		}
-		first, replayed, err := binding.SubmitImport(t.Context(), request(scope.WorkspaceID, "contact", "scope-key", "id,name\n1,one\n"))
+		first, replayed, err := binding.SubmitImport(t.Context(), request(scope.TenantID, "contact", "scope-key", "id,name\n1,one\n"))
 		if err != nil || replayed {
 			t.Fatalf("baseline job=%+v replayed=%v err=%v", first, replayed, err)
 		}
 		variants := []dataexchange.ImportRequest{
-			request("other-workspace", "contact", "scope-key", "id,name\n1,two\n"),
-			request(scope.WorkspaceID, "account", "scope-key", "id,name\n1,three\n"),
-			request(scope.WorkspaceID, "contact", "other-key", "id,name\n1,four\n"),
+			request("other-tenant", "contact", "scope-key", "id,name\n1,two\n"),
+			request(scope.TenantID, "account", "scope-key", "id,name\n1,three\n"),
+			request(scope.TenantID, "contact", "other-key", "id,name\n1,four\n"),
 		}
 		for _, variant := range variants {
 			job, replayed, err := binding.SubmitImport(t.Context(), variant)
@@ -930,16 +930,16 @@ func TestIdempotencyScopeDoesNotConflictAcrossWorkspaceObjectOrKey(t *testing.T)
 	})
 }
 
-func TestModuleJobOwnerScopeKeepsActorAndWorkspaceIsolation(t *testing.T) {
+func TestModuleJobOwnerScopeKeepsActorAndTenantIsolation(t *testing.T) {
 	binding, _, _ := openTestBinding(t)
-	peerScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "bob"}
+	peerScope := dataexchange.Scope{TenantID: "tenant", ActorID: "bob"}
 	peer, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: peerScope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "owner-peer",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreignScope := dataexchange.Scope{WorkspaceID: "workspace-other", ActorID: "bob"}
+	foreignScope := dataexchange.Scope{TenantID: "tenant-other", ActorID: "bob"}
 	foreign, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: foreignScope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "owner-foreign",
 	})
@@ -947,7 +947,7 @@ func TestModuleJobOwnerScopeKeepsActorAndWorkspaceIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	managerScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "manager"}
+	managerScope := dataexchange.Scope{TenantID: "tenant", ActorID: "manager"}
 	managerCtx := jobAuthorizedContext(t.Context(), managerScope, dataexchange.ActionDataExchangeJobGet)
 	if _, err := binding.Job(managerCtx, dataexchange.JobRequest{Scope: managerScope, JobID: peer.JobID}); !errors.Is(err, dataexchange.ErrJobNotFound) {
 		t.Fatalf("peer read error=%v", err)
@@ -957,13 +957,13 @@ func TestModuleJobOwnerScopeKeepsActorAndWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("owner read: %v", err)
 	}
 	if _, err := binding.Job(bobCtx, dataexchange.JobRequest{Scope: peerScope, JobID: foreign.JobID}); !errors.Is(err, dataexchange.ErrJobNotFound) {
-		t.Fatalf("cross-workspace read error=%v", err)
+		t.Fatalf("cross-tenant read error=%v", err)
 	}
 }
 
 func TestModuleCancelRequiresExactPermissionAndOwnerScope(t *testing.T) {
 	binding, _, _ := openTestBinding(t)
-	peerScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "bob"}
+	peerScope := dataexchange.Scope{TenantID: "tenant", ActorID: "bob"}
 	peer, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: peerScope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "cancel-peer",
 	})
@@ -971,7 +971,7 @@ func TestModuleCancelRequiresExactPermissionAndOwnerScope(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	managerScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "manager"}
+	managerScope := dataexchange.Scope{TenantID: "tenant", ActorID: "manager"}
 	managerCancel := jobAuthorizedContext(t.Context(), managerScope, dataexchange.ActionDataExchangeJobCancel)
 	if _, err := binding.Cancel(managerCancel, dataexchange.JobRequest{Scope: managerScope, JobID: peer.JobID}); !errors.Is(err, dataexchange.ErrJobNotFound) {
 		t.Fatalf("peer cancel error=%v", err)
@@ -992,9 +992,9 @@ func TestModuleCancelRequiresExactPermissionAndOwnerScope(t *testing.T) {
 	}
 }
 
-func TestModuleArtifactDownloadRequiresExactPermissionAndWorkspace(t *testing.T) {
+func TestModuleArtifactDownloadRequiresExactPermissionAndTenant(t *testing.T) {
 	binding, _, _ := openTestBinding(t)
-	bobScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "bob"}
+	bobScope := dataexchange.Scope{TenantID: "tenant", ActorID: "bob"}
 	job, _, err := binding.SubmitExport(t.Context(), dataexchange.ExportRequest{
 		Scope: bobScope, Provider: "records", ObjectKey: "contact", IdempotencyKey: "download-scope",
 	})
@@ -1007,7 +1007,7 @@ func TestModuleArtifactDownloadRequiresExactPermissionAndWorkspace(t *testing.T)
 		t.Fatalf("completed=%+v", completed)
 	}
 
-	aliceScope := dataexchange.Scope{WorkspaceID: "workspace", ActorID: "alice"}
+	aliceScope := dataexchange.Scope{TenantID: "tenant", ActorID: "alice"}
 	wrongExact := jobAuthorizedContext(t.Context(), aliceScope, dataexchange.ActionDataExchangeJobGet)
 	if _, err := binding.Download(wrongExact, dataexchange.JobRequest{Scope: aliceScope, JobID: job.JobID}); err == nil || !strings.Contains(err.Error(), "job_permission_denied") {
 		t.Fatalf("different exact Permission downloaded artifact: %v", err)
@@ -1025,9 +1025,9 @@ func TestModuleArtifactDownloadRequiresExactPermissionAndWorkspace(t *testing.T)
 	if _, err := io.ReadAll(artifact.Content); err != nil {
 		t.Fatal(err)
 	}
-	foreignScope := dataexchange.Scope{WorkspaceID: "workspace-other", ActorID: "bob"}
+	foreignScope := dataexchange.Scope{TenantID: "tenant-other", ActorID: "bob"}
 	foreignCtx := jobAuthorizedContext(t.Context(), foreignScope, dataexchange.ActionDataExchangeJobDownload)
 	if _, err := binding.Download(foreignCtx, dataexchange.JobRequest{Scope: foreignScope, JobID: job.JobID}); !errors.Is(err, dataexchange.ErrJobNotFound) {
-		t.Fatalf("cross-workspace download error=%v", err)
+		t.Fatalf("cross-tenant download error=%v", err)
 	}
 }
